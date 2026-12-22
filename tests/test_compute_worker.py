@@ -170,6 +170,8 @@ def test_a_malformed_or_future_plan_is_refused(shared):
     c = TestClient(app)
     auth = {"Authorization": f"Bearer {KEY}"}
     assert c.post("/api/v1/compute/render", content=b"{not json", headers=auth).status_code == 400
+    for body in (b"[]", b"42", b"null", b'"plan"'):
+        assert c.post("/api/v1/compute/render", content=body, headers=auth).status_code == 400, body
     future = plan_for(source, root / "out").to_dict()
     future["schema_version"] = "9.0.0"
     assert c.post("/api/v1/compute/render", content=json.dumps(future), headers=auth).status_code == 400

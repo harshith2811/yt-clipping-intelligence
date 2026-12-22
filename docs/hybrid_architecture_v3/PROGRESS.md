@@ -39,6 +39,6 @@ Status on 2026-12-22. Nothing below has run against live Supabase, Render, YouTu
 
 ## Not built
 
-- Caption fonts in a fresh checkout: `data/fonts` is git-ignored. Without them libass falls back to a system font. 21 of the 22 fonts are SIL OFL; `THEBOLDFONT.ttf` (used by four SupoClip templates) has no licence in the file and is marked "free version".
+- Caption fonts in a fresh checkout: `data/fonts` is git-ignored. Without them libass falls back to a system font: on Windows `THEBOLDFONT` became Arial Bold and the caption still rendered (checked 2026-12-22); on Linux it is whatever fontconfig picks (not checked). 21 of the 22 fonts are SIL OFL; `THEBOLDFONT.ttf` (used by four SupoClip templates) has no licence in the file and is marked "free version".
 - OAuth sign-in for publishing accounts. Store tokens with `ytc-edge secret set`.
 - A rights check before ingesting platform URLs.

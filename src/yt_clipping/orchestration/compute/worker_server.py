@@ -119,8 +119,11 @@ def create_app(
             return _error(413, "PLAN_TOO_LARGE", f"Plan exceeds {MAX_PLAN_BYTES} bytes")
 
         try:
-            plan = JobPlan.from_json(raw.decode("utf-8"))
-        except (ValueError, KeyError, TypeError, UnicodeDecodeError) as exc:
+            data = json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("the plan must be a JSON object")
+            plan = JobPlan.from_dict(data)
+        except (ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError) as exc:
             return _error(400, "INVALID_PLAN", f"Could not read the job plan: {exc}")
 
         source = plan.source.source_path
