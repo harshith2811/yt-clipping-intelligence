@@ -26,7 +26,6 @@ import { api } from '@/lib/api';
 
 export function SettingsView() {
   const [fastApiUrl, setFastApiUrl] = React.useState('http://localhost:8000');
-  const [omniPostUrl, setOmniPostUrl] = React.useState('http://localhost:3000');
   const [targetFps, setTargetFps] = React.useState('60');
   const [nvencEnabled, setNvencEnabled] = React.useState(true);
   const [lufsNormalize, setLufsNormalize] = React.useState(true);
@@ -34,6 +33,7 @@ export function SettingsView() {
   const [subtitlePreset, setSubtitlePreset] = React.useState('hormozi');
   const [layoutMode, setLayoutMode] = React.useState('active_speaker');
   const [savedToast, setSavedToast] = React.useState(false);
+  const [saveError, setSaveError] = React.useState(false);
   const [isSaving, setIsSaving] = React.useState(false);
   const [pingStatus, setPingStatus] = React.useState<'idle' | 'checking' | 'online' | 'offline'>('idle');
 
@@ -57,6 +57,7 @@ export function SettingsView() {
 
   const handleSave = async () => {
     setIsSaving(true);
+    setSaveError(false);
     try {
       await api.settings.update({
         gemini_model: geminiModel,
@@ -66,8 +67,7 @@ export function SettingsView() {
       });
       setSavedToast(true);
     } catch {
-      // Local save acknowledgement
-      setSavedToast(true);
+      setSaveError(true);
     } finally {
       setIsSaving(false);
       setTimeout(() => setSavedToast(false), 3000);
@@ -97,6 +97,7 @@ export function SettingsView() {
           <span className="text-xs font-medium">System preferences synchronized with FastAPI engine!</span>
         </div>
       )}
+      {saveError && <p role="alert" className="rounded-md border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-500">Settings could not be saved. Check the backend connection and try again.</p>}
 
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -129,7 +130,7 @@ export function SettingsView() {
                 Service Endpoint Connections
               </CardTitle>
               <CardDescription className="text-xs mt-0.5">
-                FastAPI backend and OmniPost microservice ports.
+                FastAPI backend connection and server-managed OmniPost configuration.
               </CardDescription>
             </div>
             <Button
@@ -172,17 +173,8 @@ export function SettingsView() {
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                OmniPost Multi-Platform Publishing Service:
-              </label>
-              <Input
-                value={omniPostUrl}
-                onChange={(e) => setOmniPostUrl(e.target.value)}
-                className="h-8 text-xs font-mono bg-background/80"
-              />
-              <span className="text-[10px] text-muted-foreground mt-1 block">
-                Default: http://localhost:3000
-              </span>
+              <p className="text-xs font-semibold text-foreground">OmniPost publishing gateway</p>
+              <p className="mt-1 text-xs text-muted-foreground">Set OMNIPOST_BASE_URL and OMNIPOST_API_KEY on the clipping backend. Connection status appears on the Publishing screen; secrets stay off the browser.</p>
             </div>
           </CardContent>
         </Card>

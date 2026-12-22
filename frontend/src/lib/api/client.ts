@@ -55,7 +55,7 @@ function createHttpClient(): AxiosInstance {
     baseURL:
       typeof window === 'undefined'
         ? process.env.INTERNAL_API_URL || process.env.FASTAPI_BACKEND_URL || 'http://localhost:8000'
-        : '',
+        : (process.env.NEXT_PUBLIC_CLIPPER_API_URL || '').replace(/\/$/, ''),
     timeout: 120000, // 2-minute timeout for processing tasks
     headers: {
       'Content-Type': 'application/json',

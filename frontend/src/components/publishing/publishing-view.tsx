@@ -25,6 +25,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { Input } from '@/components/ui/input';
 
 interface PublishReceipt {
   receipt_id: string;
@@ -55,6 +56,9 @@ interface ChannelsResponse {
     status?: string;
     code?: number;
     body?: string;
+    success?: boolean;
+    selectiveArmed?: boolean;
+    channels?: Record<string, { ready?: boolean }>;
   };
   channels?: any[];
   ready?: boolean;
@@ -64,6 +68,40 @@ export function PublishingView() {
   const queryClient = useQueryClient();
   const [retryingReceiptId, setRetryingReceiptId] = React.useState<string | null>(null);
   const [toastMessage, setToastMessage] = React.useState<string | null>(null);
+  const [selectedClipId, setSelectedClipId] = React.useState('');
+  const [title, setTitle] = React.useState('');
+  const [description, setDescription] = React.useState('');
+  const [platforms, setPlatforms] = React.useState<string[]>([]);
+  const [approved, setApproved] = React.useState(false);
+  const [submitError, setSubmitError] = React.useState<string | null>(null);
+
+  const { data: clips = [], isLoading: isClipsLoading, isError: clipsError } = useQuery({
+    queryKey: ['publishable-clips'],
+    queryFn: () => api.clips.list(),
+    staleTime: 1000 * 15,
+  });
+  const selectedClip = clips.find((clip) => clip.clip_id === selectedClipId);
+  const submitPublication = useMutation({
+    mutationFn: () => api.publishing.submit({
+      clip_id: selectedClipId,
+      target: 'omnipost',
+      platforms,
+      title: title.trim() || undefined,
+      description: description.trim() || undefined,
+      approved_by_user: approved,
+    }),
+    onSuccess: (result) => {
+      if (!result.success) {
+        setSubmitError(`OmniPost handoff returned ${result.status || 'an unsuccessful status'}. Check the receipt before trying again.`);
+        return;
+      }
+      setSubmitError(null);
+      setApproved(false);
+      setToastMessage(`Clip handed to OmniPost. Receipt: ${result.receipt_id}`);
+      queryClient.invalidateQueries({ queryKey: ['publish-history'] });
+    },
+    onError: (error: Error) => setSubmitError(error.message),
+  });
 
   // Fetch genuine connected channels from backend
   const {
@@ -124,7 +162,15 @@ export function PublishingView() {
   const yt = channelsData?.dedicated_youtube;
   const isYtConnected = !!yt?.connected;
   const omniGateway = channelsData?.omnipost_gateway;
-  const isOmniOnline = omniGateway?.status === 'healthy' || omniGateway?.code === 200;
+  const isOmniOnline = omniGateway?.success === true && omniGateway?.selectiveArmed === true;
+  const readyPlatforms = (['youtube', 'instagram', 'facebook'] as const).filter((platform) => omniGateway?.channels?.[platform]?.ready === true);
+  const selectedPlatformsReady = platforms.every((platform) => readyPlatforms.includes(platform as typeof readyPlatforms[number]));
+
+  const togglePlatform = (platform: string) => {
+    setPlatforms((current) => current.includes(platform)
+      ? current.filter((value) => value !== platform)
+      : [...current, platform]);
+  };
 
   return (
     <div className="space-y-6">
@@ -143,7 +189,7 @@ export function PublishingView() {
             Multi-Platform Social Distribution
           </h1>
           <p className="text-xs sm:text-sm text-muted-foreground mt-1">
-            Publishing gateway connected to Dedicated YouTube Data API v3 and multi-platform social distribution.
+            Review a finished clip, send it to OmniPost, and track its handoff receipt.
           </p>
         </div>
 
@@ -170,7 +216,7 @@ export function PublishingView() {
             )}
           >
             <Info className="w-3.5 h-3.5 mr-1" />
-            {isYtConnected ? 'YouTube Dedicated Online' : 'Dedicated Gateway Standby'}
+            {isOmniOnline ? 'OmniPost ready' : 'OmniPost unavailable'}
           </Badge>
         </div>
       </div>
@@ -218,7 +264,7 @@ export function PublishingView() {
               <div>
                 <h4 className="text-xs font-bold text-foreground">Social Multi-Gateway</h4>
                 <p className="text-[11px] text-muted-foreground truncate font-mono">
-                  Port :3000 Microservice
+                  Configured OmniPost gateway
                 </p>
               </div>
             </div>
@@ -229,10 +275,7 @@ export function PublishingView() {
               {isOmniOnline ? 'Active' : 'Standby / Auth Req'}
             </Badge>
           </div>
-          <div className="mt-3 pt-2 border-t border-border/50 text-[11px] text-muted-foreground flex justify-between font-mono tnum">
-            <span>Targets:</span>
-            <span className="font-semibold text-foreground">TikTok, Reels, X, Shorts</span>
-          </div>
+          <p className="mt-3 pt-2 border-t border-border/50 text-[11px] text-muted-foreground">{isOmniOnline ? 'Ready for a reviewed clip handoff.' : 'Start OmniPost and configure its server URL and API key on the backend.'}</p>
         </Card>
 
         {/* Local Folder / Watched Assets Storage */}
@@ -249,8 +292,8 @@ export function PublishingView() {
                 </p>
               </div>
             </div>
-            <Badge variant="success" className="text-[9px] px-1.5 py-0 font-medium">
-              Ready
+            <Badge variant={clips.length ? 'success' : 'outline'} className="text-[9px] px-1.5 py-0 font-medium">
+              {clips.length ? 'Clips available' : 'No clips'}
             </Badge>
           </div>
           <div className="mt-3 pt-2 border-t border-border/50 text-[11px] text-muted-foreground flex justify-between font-mono tnum">
@@ -259,6 +302,36 @@ export function PublishingView() {
           </div>
         </Card>
       </div>
+
+      <Card className="bg-card/70 border-border/80 tactile-panel">
+        <CardHeader className="border-b border-border/50 pb-4">
+          <CardTitle className="flex items-center gap-2 text-base"><Send className="h-4 w-4 text-primary" /> Send a clip to OmniPost</CardTitle>
+          <p className="text-xs text-muted-foreground">The clipper verifies rights and media quality before transferring the file. OmniPost handles distribution after the handoff.</p>
+        </CardHeader>
+        <CardContent className="grid gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.8fr)]">
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <label htmlFor="publish-clip" className="text-xs font-semibold">Finished clip</label>
+              <select id="publish-clip" value={selectedClipId} onChange={(event) => { setSelectedClipId(event.target.value); setApproved(false); setSubmitError(null); }} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" disabled={isClipsLoading || clips.length === 0}>
+                <option value="">{isClipsLoading ? 'Loading clips…' : clips.length ? 'Select a rendered clip' : 'No rendered clips available'}</option>
+                {clips.map((clip) => <option key={clip.clip_id} value={clip.clip_id}>{clip.hook_title || clip.filename} · {clip.clip_id}</option>)}
+              </select>
+              {clipsError && <p className="text-xs text-rose-500">Could not load clips. Check the Studio connection.</p>}
+            </div>
+            <div className="space-y-1.5"><label htmlFor="publish-title" className="text-xs font-semibold">Title</label><Input id="publish-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder={selectedClip?.hook_title || 'Use clip title'} maxLength={100} /></div>
+            <div className="space-y-1.5"><label htmlFor="publish-description" className="text-xs font-semibold">Caption / description</label><textarea id="publish-description" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Use the generated clip description" rows={4} className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" /></div>
+          </div>
+          <div className="space-y-4 rounded-lg border border-border/70 bg-muted/20 p-4">
+            <div><p className="text-xs font-semibold">Destinations</p><p className="mt-1 text-xs text-muted-foreground">Choose only accounts connected in OmniPost.</p></div>
+            <div className="flex flex-wrap gap-3">{(['youtube', 'instagram', 'facebook'] as const).map((platform) => <label key={platform} className="flex items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs capitalize"><input type="checkbox" checked={platforms.includes(platform)} onChange={() => togglePlatform(platform)} disabled={!readyPlatforms.includes(platform)} />{platform}{readyPlatforms.includes(platform) ? '' : ' · offline'}</label>)}</div>
+            <label className="flex items-start gap-2 rounded-md border border-border bg-background p-3 text-xs leading-5"><input type="checkbox" checked={approved} onChange={(event) => setApproved(event.target.checked)} className="mt-1" /><span>I reviewed this clip, its rights, caption, and destinations, and authorize this handoff to OmniPost.</span></label>
+            {submitError && <p role="alert" className="text-xs text-rose-500">{submitError}</p>}
+            <Button className="w-full gap-2" disabled={!selectedClipId || !approved || !platforms.length || !selectedPlatformsReady || !isOmniOnline || submitPublication.isPending} onClick={() => { setSubmitError(null); submitPublication.mutate(); }}><Send className="h-4 w-4" />{submitPublication.isPending ? 'Sending clip…' : 'Send to OmniPost'}</Button>
+            {!isOmniOnline && <p className="text-xs text-amber-500">OmniPost must pass its connection check before sending.</p>}
+            {isOmniOnline && !selectedPlatformsReady && <p className="text-xs text-amber-500">Remove offline destinations before sending.</p>}
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Main Publication Receipts Queue — From /api/v1/publish/history */}
       <Card className="bg-card/70 backdrop-blur-xs border-border/80 tactile-panel">
@@ -288,9 +361,9 @@ export function PublishingView() {
             </div>
           ) : (
             history.map((receipt) => {
-              const isDelivered = receipt.status === 'DELIVERED';
+              const isDelivered = receipt.status === 'DELIVERED' || receipt.status === 'SCHEDULED';
               const isSimulated = receipt.status === 'DRY_RUN_SIMULATED' || receipt.dry_run;
-              const isFailed = receipt.status === 'FAILED' || !!receipt.error;
+              const isFailed = receipt.status === 'FAILED';
 
               return (
                 <div
@@ -379,7 +452,7 @@ export function PublishingView() {
                     ) : (
                       <Badge variant="outline" className="text-xs font-mono py-1 px-2.5">
                         <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-500" />
-                        Verified Receipt
+                        Receipt recorded
                       </Badge>
                     )}
                   </div>
