@@ -359,3 +359,60 @@ async def latest_previews(conn: asyncpg.Connection, user: UserPrincipal, workspa
         workspace_id, clip_id,
     )
     return {r["kind"]: dict(r) for r in rows}
+
+
+async def list_rendered_clips(conn: asyncpg.Connection, user: UserPrincipal, workspace_id: UUID, limit: int
+                              ) -> list[dict[str, Any]]:
+    """Rendered artifacts from finished jobs in a workspace, newest first, with their live intents."""
+    member = await conn.fetchval(
+        "SELECT role FROM public.memberships WHERE workspace_id = $1 AND user_id = $2", workspace_id, user.user_id)
+    if not member:
+        raise not_found("Workspace not found")
+    rows = await conn.fetch(
+        """
+        SELECT j.id AS job_id, j.finished_at, a AS artifact
+        FROM public.jobs j, jsonb_array_elements(
+            CASE WHEN jsonb_typeof(j.result -> 'artifacts') = 'array' THEN j.result -> 'artifacts' ELSE '[]'::jsonb END) a
+        WHERE j.workspace_id = $1 AND j.state = 'SUCCEEDED'
+        ORDER BY j.finished_at DESC NULLS LAST, j.created_at DESC
+        LIMIT $2
+        """,
+        workspace_id, limit,
+    )
+    clip_ids = sorted({r["artifact"].get("clip_id") for r in rows if isinstance(r["artifact"], dict)} - {None})
+    intents = await conn.fetch(
+        """
+        SELECT clip_id, platform, destination_ref, state FROM public.publish_intents
+        WHERE workspace_id = $1 AND clip_id = ANY($2::text[]) AND state NOT IN ('FAILED', 'CANCELED')
+        """,
+        workspace_id, clip_ids,
+    )
+    previews = {r["clip_id"] for r in await conn.fetch(
+        """
+        SELECT DISTINCT clip_id FROM public.previews
+        WHERE workspace_id = $1 AND clip_id = ANY($2::text[]) AND kind = 'video'
+          AND status = 'UPLOADED' AND retention_expires_at > now()
+        """,
+        workspace_id, clip_ids,
+    )}
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        a = r["artifact"]
+        if not isinstance(a, dict) or not a.get("clip_id"):
+            continue
+        out.append({
+            "clip_id": a["clip_id"],
+            "job_id": str(r["job_id"]),
+            "finished_at": _iso(r["finished_at"]),
+            "sha256": a.get("sha256"),
+            "duration_s": a.get("duration_s"),
+            "width": a.get("width"),
+            "height": a.get("height"),
+            "byte_size": a.get("byte_size"),
+            "has_preview": a["clip_id"] in previews,
+            "live_intents": [
+                {"platform": i["platform"], "destination_ref": i["destination_ref"], "state": i["state"]}
+                for i in intents if i["clip_id"] == a["clip_id"]
+            ],
+        })
+    return out

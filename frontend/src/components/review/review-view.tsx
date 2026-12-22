@@ -13,6 +13,7 @@ import {
   Clock,
   RotateCw,
   UploadCloud,
+  Plus,
 } from 'lucide-react';
 import { CloudGate } from '@/components/cloud/cloud-gate';
 import {
@@ -23,6 +24,7 @@ import {
   type PublishState,
 } from '@/lib/cloud/client';
 import { cn } from '@/lib/utils';
+import { NewRequestDialog } from './new-request-dialog';
 
 type Filter = 'action' | 'approved' | 'done' | 'all';
 
@@ -37,7 +39,6 @@ const PLATFORM_LABEL: Record<PublishIntent['platform'], string> = {
   youtube: 'YouTube',
   instagram: 'Instagram',
   facebook: 'Facebook',
-  tiktok: 'TikTok',
 };
 
 function formatBytes(n: number | null): string {
@@ -102,6 +103,8 @@ function Review({ workspace }: { workspace: CloudWorkspace }) {
   const [loaded, setLoaded] = React.useState(false);
   const [filter, setFilter] = React.useState<Filter>('action');
   const [error, setError] = React.useState<string | null>(null);
+  const [creating, setCreating] = React.useState(false);
+  const canEdit = workspace.role !== 'viewer';
 
   const refresh = React.useCallback(async () => {
     try {
@@ -136,10 +139,24 @@ function Review({ workspace }: { workspace: CloudWorkspace }) {
             Nothing is posted until someone here approves the exact rendered file and its title and description.
           </p>
         </div>
-        <Button variant="ghost" onClick={refresh} className="cursor-pointer gap-2 self-start sm:self-auto">
-          <RotateCw className="w-4 h-4" /> Refresh
-        </Button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <Button variant="ghost" onClick={refresh} className="cursor-pointer gap-2">
+            <RotateCw className="w-4 h-4" /> Refresh
+          </Button>
+          {canEdit && (
+            <Button
+              onClick={() => setCreating(true)}
+              className="cursor-pointer gap-2 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold"
+            >
+              <Plus className="w-4 h-4" /> New publish request
+            </Button>
+          )}
+        </div>
       </div>
+
+      {creating && (
+        <NewRequestDialog workspaceId={workspace.id} onClose={() => setCreating(false)} onCreated={refresh} />
+      )}
 
       {error && (
         <div role="alert" className="p-3 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-sm">

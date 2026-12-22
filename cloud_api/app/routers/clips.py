@@ -46,6 +46,23 @@ def _uuid_param(raw: str | None, name: str) -> uuid.UUID | None:
         raise ApiError(422, ApiErrorCode.VALIDATION_FAILED, f"{name} must be a UUID") from None
 
 
+@router.get("")
+async def list_clips(request: Request) -> JSONResponse:
+    """Rendered clips of a workspace (``?workspace_id=``, ``limit`` 1-200), each with its live intents."""
+    user = await authenticate_user(request, settings_of(request))
+    enforce(limiters_of(request).user, user.principal_key)
+    workspace_id = _uuid_param(request.query_params.get("workspace_id"), "workspace_id")
+    if workspace_id is None:
+        raise ApiError(422, ApiErrorCode.VALIDATION_FAILED, "workspace_id is required")
+    try:
+        limit = max(1, min(int(request.query_params.get("limit", "100")), 200))
+    except ValueError:
+        raise ApiError(422, ApiErrorCode.VALIDATION_FAILED, "limit must be an integer") from None
+    async with pool_of(request).acquire() as conn:
+        items = await publishing.list_rendered_clips(conn, user, workspace_id, limit)
+    return JSONResponse(items)
+
+
 @router.get("/intents")
 async def list_intents(request: Request) -> JSONResponse:
     """Publish intents in the caller's workspaces; those needing a human come first.

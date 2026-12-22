@@ -175,3 +175,43 @@ def test_storage_outage_is_reported_not_hidden(client, db, world, storage_record
     resp = client.get(f"/api/v1/clips/{CLIP}/preview", headers=auth(world.viewer_id),
                       params={"workspace_id": str(world.workspace_id)})
     assert resp.status_code == 503 and "token" not in resp.text
+
+
+# ------------------------------------------------------------------ rendered clips
+
+
+def clips(client, user, world, **params):
+    return client.get("/api/v1/clips", headers=auth(user), params={"workspace_id": str(world.workspace_id), **params})
+
+
+def test_rendered_clips_are_listed_with_their_live_intents(client, db, world):
+    job = rendered(db, world)
+    rendered(db, world, clip="kJQP7kiw5Fk_c2")
+    add_preview(db, world, job)
+    intent(client, world)
+    resp = clips(client, world.viewer_id, world)
+    assert resp.status_code == 200, resp.text
+    by_clip = {c["clip_id"]: c for c in resp.json()}
+    assert set(by_clip) == {CLIP, "kJQP7kiw5Fk_c2"}
+    mine = by_clip[CLIP]
+    assert (mine["sha256"], mine["width"], mine["height"], mine["has_preview"]) == (SHA, 1080, 1920, True)
+    assert mine["live_intents"] == [{"platform": "youtube", "destination_ref": "default", "state": "REVIEW_REQUIRED"}]
+    assert by_clip["kJQP7kiw5Fk_c2"]["live_intents"] == [] and by_clip["kJQP7kiw5Fk_c2"]["has_preview"] is False
+
+
+def test_rendered_clips_hide_unfinished_jobs_and_other_workspaces(client, db, world):
+    job = enqueue_job(db, world)
+    db.execute("UPDATE public.jobs SET state='FAILED', result=$2 WHERE id=$1", job, {"artifacts": [ART]})
+    other = make_world(db)
+    rendered(db, other)
+    assert clips(client, world.owner_id, world).json() == []
+    assert clips(client, world.outsider_id, world).status_code == 404
+    assert client.get("/api/v1/clips", headers=auth(world.owner_id)).status_code == 422
+
+
+def test_canceled_intents_do_not_count_as_live(client, db, world):
+    rendered(db, world)
+    data = intent(client, world)
+    client.post(f"/api/v1/clips/{CLIP}/cancel", headers=auth(world.editor_id), json={"intent_id": data["intent_id"]})
+    [clip] = clips(client, world.editor_id, world).json()
+    assert clip["live_intents"] == []

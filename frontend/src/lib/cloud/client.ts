@@ -207,7 +207,7 @@ export interface PublishIntent {
   workspace_id: string;
   job_id: string | null;
   clip_id: string;
-  platform: 'youtube' | 'instagram' | 'facebook' | 'tiktok';
+  platform: 'youtube' | 'instagram' | 'facebook';
   destination_ref: string;
   state: PublishState;
   metadata: { title?: string; description?: string; caption?: string; tags?: string[]; privacy?: string };
@@ -239,6 +239,25 @@ export interface ClipPreview {
   poster?: PreviewMedia;
 }
 
+export interface RenderedClip {
+  clip_id: string;
+  job_id: string;
+  finished_at: string | null;
+  sha256: string | null;
+  duration_s: number | null;
+  width: number | null;
+  height: number | null;
+  byte_size: number | null;
+  has_preview: boolean;
+  live_intents: { platform: PublishIntent['platform']; destination_ref: string; state: PublishState }[];
+}
+
+export interface NewIntent {
+  platform: PublishIntent['platform'];
+  destination_ref: string;
+  metadata: PublishIntent['metadata'];
+}
+
 const clipPath = (clipId: string) => `/api/v1/clips/${encodeURIComponent(clipId)}`;
 
 export const cloud = {
@@ -250,6 +269,13 @@ export const cloud = {
   cancelJob: (id: string) => request<{ status: string; state: CloudJobState }>('POST', `/api/v1/jobs/${id}/cancel`),
   createJob: (workspaceId: string, payload: unknown, priority = 5) =>
     request<{ job_id: string }>('POST', '/api/v1/jobs', { workspace_id: workspaceId, priority, payload }),
+  clips: (workspaceId: string) =>
+    request<RenderedClip[]>('GET', `/api/v1/clips?workspace_id=${encodeURIComponent(workspaceId)}`),
+  createIntent: (workspaceId: string, clipId: string, intent: NewIntent) =>
+    request<{ intent_id: string; metadata_hash: string }>('POST', `${clipPath(clipId)}/intents`, {
+      workspace_id: workspaceId,
+      ...intent,
+    }),
   intents: (workspaceId: string) =>
     request<PublishIntent[]>('GET', `/api/v1/clips/intents?workspace_id=${encodeURIComponent(workspaceId)}`),
   clipPreview: (workspaceId: string, clipId: string) =>
