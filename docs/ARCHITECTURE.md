@@ -317,7 +317,88 @@ Any attempt to re-render or re-publish an identical clip configuration is short-
 
 ---
 
-## 7. Related Documentation & Technical Deep-Dives
+## 7. Decoupled 4-Layer Modular Architecture & Pluggable Compute
+
+The pipeline is strictly factored into four decoupled architectural layers communicating via strongly typed immutable contracts:
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│ 1. INGESTION & DISCOVERY                                     │
+│ • YouTube downloading & stream extraction                    │
+│ • Media metadata & source probe analysis                     │
+│ • Rights & compliance policy verification (RightsPolicyGate)  │
+│ • Heatmap analysis & trend discovery                         │
+└──────────────────────────────┬───────────────────────────────┘
+                               │
+                               ▼
+┌──────────────────────────────────────────────────────────────┐
+│ 2. CONTENT INTELLIGENCE                                      │
+│ • ASR transcription & word-level timestamps                  │
+│ • Highlight candidate identification & scoring               │
+│ • Dead-air detection & removal intervals                     │
+│ • B-roll & visual creative direction                         │
+│                                                              │
+│ Output: Immutable, Versioned, JSON-Serializable JobPlan      │
+└──────────────────────────────┬───────────────────────────────┘
+                               │
+                               ▼
+┌──────────────────────────────────────────────────────────────┐
+│ 3. COMPUTE & EXECUTION (Pluggable ComputeProvider)           │
+│                       │                                      │
+│             ┌─────────┴──────────┐                            │
+│             ▼                    ▼                            │
+│      LocalComputeProvider  RemoteComputeProvider             │
+│       (Native FFmpeg,       (Remote Worker Queue,            │
+│        Zero-Cloud Default)   Configurable Adapter)           │
+└──────────────────────────────┬───────────────────────────────┘
+                               │
+                               ▼
+┌──────────────────────────────────────────────────────────────┐
+│ 4. DISTRIBUTION & QUALITY ASSURANCE                           │
+│ • Media quality verification (MediaQualityVerifier)          │
+│ • 9:16 aspect ratio, audio sync & boundary validation        │
+│ • Autopost publishing handoff & idempotency receipts          │
+└──────────────────────────────────────────────────────────────┘
+```
+
+### 7.1 Immutable JobPlan Contract (`yt_clipping.orchestration.job_plan`)
+The `JobPlan` contract completely decouples upstream intelligence from downstream execution:
+- **`SourceInfo`**: Immutable media reference, source duration, clip cut bounds `[clip_start, clip_end]`, and metadata.
+- **`ContentIntelligence`**: Highlight scoring, rationale, word-level segments, and dead-air keep/cut intervals.
+- **`VisualInstructions`**: Framing mode (`blur_background`, `crop_center`, `active_speaker`), dimensions ($1080 \times 1920$), crop windows, and B-roll instructions.
+- **`PresentationInstructions`**: ASS subtitle presets (`hormozi`, `beast_bounce`, `neon_cyber`), font styling, and word timing arrays.
+- **`OutputConfiguration`**: Video/audio codecs (`libx264`, `aac`), bitrate targets, frame rate ($30$ fps), and output destination.
+- **Lossless inputs**: `output.render_profile`, `intelligence.candidate` and the per-segment words carry the exact `RenderProfile`, `HighlightCandidate` and transcript, so a provider renders what the pipeline asked for. `bitrate_kbps` is empty when quality is controlled by `crf`.
+- **Dead air**: `keep_intervals` are cuts still to be applied, in source time. When the pipeline has already made the cut, `source.pre_pruned` is true and the intervals are empty.
+- **Reproducibility**: `plan.compute_fingerprint()` is a SHA-256 of what will be rendered; `plan_id` and `created_at` are not part of it. Plans round-trip through `to_json()` / `from_json()`, and an unknown major `schema_version` is refused.
+
+### 7.2 Pluggable Compute Architecture (`yt_clipping.orchestration.compute`)
+Workloads execute through interchangeable implementations of the `ComputeProvider` protocol:
+- **`LocalComputeProvider`**: Default zero-friction provider executing on-host via native FFmpeg. Requires zero external services or cloud APIs.
+- **`RemoteComputeProvider`**: Optional adapter that serializes `JobPlan` specifications and posts them to remote worker services via HTTP/REST. Safely reports unconfigured status when remote endpoints are not specified. Plans and results contain file paths, so both machines need shared storage. This repository does not ship a server for this endpoint; the hybrid edge worker in `packages/` uses its own job protocol.
+- **Output check**: `RenderStage` accepts a result from any provider only if the file exists, is not empty and matches the reported SHA-256.
+- **Compute Router (`get_compute_provider`)**: Resolves execution targets with strict priority:
+  1. Explicit CLI argument (`--compute [local|remote]`)
+  2. Environment variable (`COMPUTE_PROVIDER=local|remote`)
+  3. Default: `local`
+
+### 7.3 CLI Execution & Dry-Run Inspection
+- **Inspect Plan Without Compute**:
+  ```bash
+  python -m yt_clipping.cli.master_cli clip --video-id <ID> --dry-run
+  ```
+  Generates the complete `JobPlan`, outputs inspectable JSON to stdout, and skips compute provider invocation. The job is left in `REVIEW_REQUIRED`. `run --inspect-plan` does the same.
+- **Run Full Local Pipeline**:
+  ```bash
+  python -m yt_clipping.cli.master_cli clip --video-id <ID> --compute local
+  ```
+  Renders and verifies the clip with a simulated handoff. Add `--publish` to deliver it.
+- **Backward Compatibility**:
+  Legacy invocations such as `python -m yt_clipping.cli.master_cli run --video-id <ID>` continue functioning identically.
+
+---
+
+## 8. Related Documentation & Technical Deep-Dives
 
 - **[System Mental Map & Reference Architecture](SYSTEM_MENTAL_MAP.md):** Architectural mental models, directory topology, and CLI argument-to-pipeline traceability matrix.
 - **[Master Documentation Portal](README.md):** Complete index of all technical documentation.

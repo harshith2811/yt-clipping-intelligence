@@ -1,10 +1,10 @@
 """
 End-to-End Orchestrated Clipping Pipeline.
-Wires together Discovery, RightsGate, Ingestion, Transcription,
-Candidate Detection, Highlight Scoring, FFmpeg Rendering, QA Verification,
-and Autopost Handoff with checkpoint recovery.
+Coordinates independent lifecycle stages: Ingestion, Rights, Intelligence, Compute Execution,
+Quality Assurance, and Publishing Handoff with checkpoint recovery.
 """
 
+from __future__ import annotations
 from typing import Optional, List, Dict, Any, Tuple
 import uuid
 import os
@@ -25,6 +25,9 @@ from ..contracts.models import (
     WordTimestamp,
     ComplianceProfile,
     RightsManifest,
+    RenderedClip,
+    QAReport,
+    HandoffReceipt,
 )
 from ..contracts.interfaces import (
     RightsPolicy,
@@ -37,7 +40,7 @@ from ..contracts.interfaces import (
     HandoffPublisher,
     RightsPolicyViolationError,
 )
-from ..orchestration.state_machine import JobJournal
+from .state_machine import JobJournal
 from ..config import is_legal_officer_enabled
 from ..discovery.heatmap import HeatmapAnalyzer
 from ..detection.segmenter import suppress_overlapping_candidates
@@ -46,7 +49,25 @@ from ..scoring.metadata_generator import MetadataGenerator
 from ..detection.deadair import DeadAirPruner, PruneResult
 from ..rendering.b_roll import BRollOverlayEngine, BRollConfig, BRollOverlayResult
 from ..scoring.visual_director import VisualCreativeDirector, VisualInterventionDecision
+from ..rendering.renderer import RenderingError
 from ..utils.file_ops import safe_remove
+
+# Modular Architectural Contracts and Stages
+from .job_plan import JobPlan
+from .compute import (
+    ComputeProvider,
+    LocalComputeProvider,
+    RenderResult,
+    HealthStatus,
+    get_compute_provider,
+)
+from .stages import (
+    RightsStage,
+    IntelligenceStage,
+    RenderStage,
+    ValidationStage,
+    HandoffStage,
+)
 
 
 def remap_transcript_for_keep_intervals(
@@ -61,11 +82,9 @@ def remap_transcript_for_keep_intervals(
     remapped_segments: List[TranscriptSegment] = []
     current_time_offset = 0.0
 
-    # Calculate cumulative offset mappings for each keep interval
     interval_mappings = []
     for k_start, k_end in keep_intervals:
         dur = k_end - k_start
-        # An event at source time t in [k_start, k_end] maps to: current_time_offset + (t - k_start)
         interval_mappings.append((k_start, k_end, current_time_offset))
         current_time_offset += dur
 
@@ -129,7 +148,6 @@ def apply_pacing_polish(
                 cand_words.append(w)
 
     if cand_words:
-        # 1. Start boundary: avoid mid-word truncation or trim leading dead-air to ~0.10s
         first_w = cand_words[0]
         if first_w.start < candidate.start_seconds:
             candidate.start_seconds = max(0.0, round(first_w.start - 0.10, 2))
@@ -138,7 +156,6 @@ def apply_pacing_polish(
             if leading_pause > 0.15:
                 candidate.start_seconds = max(0.0, round(first_w.start - 0.10, 2))
 
-        # 2. Outro boundary: protect against mid-word cutoffs and prune excessive dead-air tails
         last_w = cand_words[-1]
         if last_w.start < candidate.end_seconds < last_w.end:
             candidate.end_seconds = round(last_w.end, 2)
@@ -153,8 +170,7 @@ def apply_pacing_polish(
 class ClippingPipeline:
     """
     Coordinates the full clipping intelligence lifecycle.
-    Guarantees that a rights failure stops the pipeline before rendering,
-    and a QA failure blocks autopost handoff.
+    Wires independent stages: Rights, Intelligence, Compute Execution, QA Validation, and Handoff.
     """
 
     def __init__(
@@ -176,6 +192,7 @@ class ClippingPipeline:
         visual_director: Optional[VisualCreativeDirector] = None,
         output_dir: str = "data/rendered_clips",
         compliance_profile: Optional[ComplianceProfile] = None,
+        compute_provider: Optional[ComputeProvider] = None,
     ):
         self.rights_policy = rights_policy
         self.asset_provider = asset_provider
@@ -193,6 +210,7 @@ class ClippingPipeline:
         self.b_roll_engine = b_roll_engine or BRollOverlayEngine()
         self.visual_director = visual_director or VisualCreativeDirector()
         self.output_dir = output_dir
+
         if compliance_profile is not None:
             self.compliance_profile = compliance_profile
         else:
@@ -202,29 +220,47 @@ class ClippingPipeline:
             except ValueError:
                 self.compliance_profile = ComplianceProfile.REVIEW_REQUIRED
 
-    def _assert_rights_valid(self, video_id: str, stage: str) -> RightsManifest:
-        """
-        Enforces fresh DB-backed rights verification at every pipeline boundary
-        so mid-flight revocation or expiration immediately halts execution.
-        """
-        if hasattr(self.rights_policy, "assert_can_process"):
-            return self.rights_policy.assert_can_process(
-                video_id, stage=stage, profile=self.compliance_profile
-            )
-        manifest = self.rights_policy.check_rights(video_id)
-        if not is_legal_officer_enabled():
-            return manifest
-        if not self.rights_policy.verify_rights(manifest):
-            raise RightsPolicyViolationError(
-                f"Rights check failed during stage '{stage}' for '{video_id}'. "
-                f"Status: {manifest.status.value}. Basis: {manifest.basis.value}."
-            )
-        return manifest
+        # Pluggable ComputeProvider (defaults to LocalComputeProvider wrapping self.renderer)
+        self.compute_provider = compute_provider or LocalComputeProvider(renderer=self.renderer)
 
+        # Decomposed Stages
+        self.rights_stage = RightsStage(
+            rights_policy=self.rights_policy,
+            compliance_profile=self.compliance_profile,
+        )
+        self.intelligence_stage = IntelligenceStage(
+            transcriber=self.transcriber,
+            detector=self.detector,
+            scorer=self.scorer,
+            heatmap_analyzer=self.heatmap_analyzer,
+            metadata_generator=self.metadata_generator,
+            viability_validator=self.viability_validator,
+            dead_air_pruner=self.dead_air_pruner,
+            visual_director=self.visual_director,
+        )
+        self.render_stage = RenderStage(
+            compute_provider=self.compute_provider,
+            b_roll_engine=self.b_roll_engine,
+            output_dir=self.output_dir,
+        )
+        risk_db = getattr(getattr(self.rights_policy, "db", None), "db_path", None) or getattr(
+            getattr(self.journal, "db", None), "db_path", None
+        )
+        self.validation_stage = ValidationStage(
+            verifier=self.verifier,
+            risk_db_path=risk_db,
+        )
+        self.handoff_stage = HandoffStage(
+            publisher=self.publisher,
+        )
+
+    def _assert_rights_valid(self, video_id: str, stage: str) -> RightsManifest:
+        """Enforces fresh DB-backed rights verification at pipeline boundary."""
+        return self.rights_stage.execute(video_id=video_id, stage_name=stage)
 
     def reconcile_job_checkpoints(self, job: ClipJob) -> None:
         """
-        BUG-27 fix: Validates on-disk artifacts for each recorded stage in sequential order.
+        Validates on-disk artifacts for each recorded stage in sequential order.
         If any stage's artifact is missing, corrupted, or altered, invalidates that stage
         and all subsequent checkpoints so stale results are never erroneously reused.
         """
@@ -253,7 +289,6 @@ class ClippingPipeline:
             if stage_idx <= stages_order.index(JobStage.HANDED_OFF):
                 job.handoff_receipt = None
 
-        # 1. Rights checked (always re-verify against fresh DB/ledger state, never trust stale checkpoint)
         if JobStage.RIGHTS_CHECKED.value in job.checkpoints:
             if self.rights_policy:
                 try:
@@ -264,7 +299,6 @@ class ClippingPipeline:
                 invalidate_from(0)
                 return
 
-        # 2. Asset Ingested
         if JobStage.ASSET_INGESTED.value in job.checkpoints:
             cp_data = job.checkpoints[JobStage.ASSET_INGESTED.value].get("data", {})
             p = cp_data.get("asset_path")
@@ -272,20 +306,17 @@ class ClippingPipeline:
                 invalidate_from(1)
                 return
 
-        # 3. Transcribed
         if JobStage.TRANSCRIBED.value in job.checkpoints:
             cached_t = self.transcriber.load_from_cache(job.video_id)
             if not cached_t or (not cached_t.segments and cached_t.duration_seconds <= 0):
                 invalidate_from(2)
                 return
 
-        # 4 & 5. Scored
         if JobStage.SCORED.value in job.checkpoints:
             if not job.candidate:
                 invalidate_from(3)
                 return
 
-        # 7. Rendered
         if JobStage.RENDERED.value in job.checkpoints:
             if not job.rendered_clip or not job.rendered_clip.file_path:
                 invalidate_from(6)
@@ -295,11 +326,42 @@ class ClippingPipeline:
                 invalidate_from(6)
                 return
 
-        # 8. QA Verified
         if JobStage.QA_VERIFIED.value in job.checkpoints:
             if not job.qa_report or job.qa_report.status == "FAILED":
                 invalidate_from(7)
                 return
+
+    def generate_plan(
+        self,
+        video_id: str,
+        profile: Optional[RenderProfile] = None,
+        auto_approve_threshold: float = 65.0,
+        job_id: Optional[str] = None,
+        min_duration: Optional[float] = None,
+        max_duration: Optional[float] = None,
+        enable_deadair_pruning: bool = False,
+        enable_broll: bool = False,
+        broll_assets_dir: Optional[str] = None,
+    ) -> JobPlan:
+        """
+        Executes intelligence pipeline up to JobPlan synthesis without invoking compute.
+        Returns the immutable JobPlan specification.
+        """
+        job = self.process_video(
+            video_id=video_id,
+            profile=profile,
+            auto_approve_threshold=auto_approve_threshold,
+            job_id=job_id,
+            min_duration=min_duration,
+            max_duration=max_duration,
+            enable_deadair_pruning=enable_deadair_pruning,
+            enable_broll=enable_broll,
+            broll_assets_dir=broll_assets_dir,
+            plan_only=True,
+        )
+        if not job.job_plan:
+            raise RuntimeError(f"Failed to generate JobPlan for video {video_id}")
+        return job.job_plan
 
     def process_video(
         self,
@@ -313,6 +375,7 @@ class ClippingPipeline:
         enable_deadair_pruning: bool = False,
         enable_broll: bool = False,
         broll_assets_dir: Optional[str] = None,
+        plan_only: bool = False,
     ) -> ClipJob:
         """
         Executes the full pipeline for a video ID.
@@ -321,7 +384,6 @@ class ClippingPipeline:
         render_profile = profile or RenderProfile()
         actual_job_id = job_id or f"job-{video_id}-{uuid.uuid4().hex[:8]}"
 
-        # Check existing job for resumption (BUG-27 fix)
         job = self.journal.get_job(actual_job_id)
         if not job:
             job = ClipJob(
@@ -332,6 +394,17 @@ class ClippingPipeline:
             )
             self.journal.save_job(job)
         else:
+            if isinstance(job.job_plan, dict):
+                try:
+                    job.job_plan = JobPlan.from_dict(job.job_plan)
+                except (ValueError, TypeError, KeyError) as exc:
+                    logger.warning(f"Discarding unreadable JobPlan of job '{actual_job_id}': {exc}")
+                    job.job_plan = None
+            if plan_only and JobStage.RENDERED.value in job.checkpoints:
+                # Planning must not disturb a job that already produced a clip.
+                if not job.job_plan:
+                    raise RuntimeError(f"Job '{actual_job_id}' is already rendered and has no stored JobPlan.")
+                return job
             job.status = JobStatus.IN_PROGRESS
             job.error_message = None
             self.reconcile_job_checkpoints(job)
@@ -349,7 +422,7 @@ class ClippingPipeline:
                 job, JobStage.RIGHTS_CHECKED, {"rights_id": manifest.rights_id, "basis": manifest.basis.value}
             )
 
-            # Stage 2: Asset Resolution & Preflight Probe (with checkpoint resumption)
+            # Stage 2: Asset Resolution & Preflight Probe
             asset_path = None
             probe_info = None
             if JobStage.ASSET_INGESTED.value in job.checkpoints:
@@ -363,7 +436,6 @@ class ClippingPipeline:
                 try:
                     asset_path = self.asset_provider.resolve_asset(video_id, manifest)
                 except FileNotFoundError:
-                    # Ingest authorized asset via provider download if not present in local cache
                     asset_path = self.asset_provider.download_asset(video_id, manifest)
                 probe_info = self.asset_provider.probe_asset(asset_path)
                 self.journal.record_stage_checkpoint(
@@ -376,7 +448,7 @@ class ClippingPipeline:
                     },
                 )
 
-            # Stage 3: Transcription (with checkpoint resumption & fresh rights re-check)
+            # Stage 3: Transcription
             manifest = self._assert_rights_valid(video_id, stage="transcription")
             job.rights_manifest = manifest
             transcript = None
@@ -384,7 +456,7 @@ class ClippingPipeline:
                 transcript = self.transcriber.load_from_cache(video_id)
 
             if not transcript:
-                transcript = self.transcriber.transcribe(asset_path, video_id)
+                transcript = self.intelligence_stage.transcribe(asset_path, video_id)
                 self.journal.record_stage_checkpoint(
                     job,
                     JobStage.TRANSCRIBED,
@@ -398,56 +470,31 @@ class ClippingPipeline:
             if JobStage.SCORED.value in job.checkpoints and job.candidate:
                 top_candidate = job.candidate
             else:
-                # Stage 4a: Extract Audience Retention Heatmap
-                heatmap_data = None
-                try:
-                    heatmap_data = self.heatmap_analyzer.extract_heatmap(
-                        video_id=video_id,
-                        duration_seconds=transcript.duration_seconds,
-                        transcript=transcript,
-                        min_duration=min_duration or 15.0,
-                        max_duration=max_duration or 60.0,
-                    )
-                except Exception:
-                    pass
+                heatmap_data = self.intelligence_stage.extract_heatmap(
+                    video_id=video_id,
+                    duration_seconds=transcript.duration_seconds,
+                    transcript=transcript,
+                    min_duration=min_duration or 15.0,
+                    max_duration=max_duration or 60.0,
+                )
 
-                # Stage 4b: Candidate Detection with Heatmap Peak Integration
-                try:
-                    candidates = self.detector.detect_candidates(
-                        transcript,
-                        min_duration=min_duration,
-                        max_duration=max_duration,
-                        heatmap=heatmap_data,
-                    )
-                except TypeError:
-                    try:
-                        candidates = self.detector.detect_candidates(
-                            transcript,
-                            min_duration=min_duration,
-                            max_duration=max_duration,
-                        )
-                    except TypeError:
-                        candidates = self.detector.detect_candidates(transcript)
-
+                candidates = self.intelligence_stage.detect(
+                    transcript,
+                    min_duration=min_duration,
+                    max_duration=max_duration,
+                    heatmap_data=heatmap_data,
+                )
                 if not candidates:
-                    err = f"No valid highlight moments detected for video '{video_id}' within duration bounds."
-                    self.journal.mark_failed(job, err)
-                    raise RuntimeError(err)
-
+                    raise RuntimeError(
+                        f"No valid highlight moments detected for video '{video_id}' within duration bounds."
+                    )
                 self.journal.record_stage_checkpoint(
                     job, JobStage.SEGMENTED, {"num_candidates": len(candidates)}
                 )
 
-                # Stage 5: Highlight Scoring & Reranking with Heatmap Intelligence
-                scored_candidates = [
-                    self.scorer.score_candidate(c, transcript, heatmap=heatmap_data)
-                    for c in candidates
-                ]
-                scored_candidates.sort(key=lambda c: c.score, reverse=True)
-                # BUG-10 fix: Suppress overlapping candidates on scored and ranked candidates
-                filtered_candidates = suppress_overlapping_candidates(scored_candidates)
-                # Select highest scoring candidate from deduplicated pool
-                top_candidate = max(filtered_candidates, key=lambda c: c.score) if filtered_candidates else scored_candidates[0]
+                top_candidate = self.intelligence_stage.select_top(
+                    self.intelligence_stage.score(candidates, transcript, heatmap_data)
+                )
                 job.candidate = top_candidate
                 self.journal.record_stage_checkpoint(
                     job,
@@ -460,7 +507,7 @@ class ClippingPipeline:
                     },
                 )
 
-            # Stage 5b: AI Metadata & Alternative Hooks (FEATURE-09)
+            # Stage 5b: AI Metadata & Alternative Hooks
             if self.metadata_generator and transcript:
                 try:
                     meta = self.metadata_generator.generate_metadata(top_candidate, transcript)
@@ -505,6 +552,7 @@ class ClippingPipeline:
                 enable_deadair_pruning=enable_deadair_pruning,
                 enable_broll=enable_broll,
                 broll_assets_dir=broll_assets_dir,
+                plan_only=plan_only,
             )
 
         except Exception as e:
@@ -526,46 +574,23 @@ class ClippingPipeline:
         enable_deadair_pruning: bool,
         enable_broll: bool,
         broll_assets_dir: Optional[str],
+        plan_only: bool = False,
     ) -> ClipJob:
         job.candidate = candidate
 
         # Stage 6: Review / Approval Gate (Stand-Alone Short Viability Check)
-        viability_checkpoint = {}
-        if self.viability_validator:
-            try:
-                viability_report = self.viability_validator.validate_candidate(candidate, transcript)
-                viability_checkpoint["viability"] = viability_report.to_dict()
-                candidate.loop_affinity_score = round(viability_report.loop_hook_score * 10.0, 1)
-                if not viability_report.is_viable:
-                    candidate.approval_status = "REJECTED"
-                    critique_str = "; ".join(viability_report.reasons_for_rejection)
-                    candidate.rationale = f"{candidate.rationale} [Viability Rejected: {critique_str}]".strip()
-                elif candidate.score >= auto_approve_threshold:
-                    candidate.approval_status = "APPROVED"
-                else:
-                    candidate.approval_status = "PENDING_APPROVAL"
-            except Exception:
-                if candidate.score >= auto_approve_threshold:
-                    candidate.approval_status = "APPROVED"
-                else:
-                    candidate.approval_status = "PENDING_APPROVAL"
-        else:
-            if candidate.score >= auto_approve_threshold:
-                candidate.approval_status = "APPROVED"
-            else:
-                candidate.approval_status = "PENDING_APPROVAL"
+        viability_checkpoint = self.intelligence_stage.evaluate_viability(
+            candidate=candidate,
+            transcript=transcript,
+            auto_approve_threshold=auto_approve_threshold,
+        )
 
         # Stage 6b: Broadcast Hook Pacing Polish & Word Boundary Protection
         if getattr(render_profile, "enable_pacing_polish", False) and transcript and not enable_deadair_pruning:
             candidate = apply_pacing_polish(candidate, transcript)
 
-        checkpoint_payload = {
-            "approval_status": candidate.approval_status,
-            "loop_affinity_score": getattr(candidate, "loop_affinity_score", 0.0),
-        }
-        checkpoint_payload.update(viability_checkpoint)
         self.journal.record_stage_checkpoint(
-            job, JobStage.REVIEWED, checkpoint_payload
+            job, JobStage.REVIEWED, viability_checkpoint
         )
 
         # Validate candidate bounds against actual source duration prior to rendering
@@ -591,18 +616,25 @@ class ClippingPipeline:
             active_candidate = candidate
             active_transcript = transcript
             deadair_telemetry = None
+            prune_res = None
+            pruning_succeeded = False
 
             # Pre-render micro-jump-cuts via DeadAirPruner if enabled
             if enable_deadair_pruning and self.dead_air_pruner and transcript:
                 prune_res = self.dead_air_pruner.prune_candidate(candidate, transcript)
                 deadair_telemetry = prune_res.to_dict()
-                if prune_res.keep_intervals and (candidate.duration_seconds - prune_res.pruned_duration > 0.1):
+                worthwhile = prune_res.keep_intervals and (
+                    candidate.duration_seconds - prune_res.pruned_duration > 0.1
+                )
+                if not worthwhile:
+                    prune_res = None
+                # A plan-only run describes the cut instead of executing it.
+                elif not plan_only:
                     pruned_tmp_path = os.path.join(self.output_dir, f"pruned_{candidate.candidate_id}.mp4")
                     os.makedirs(self.output_dir, exist_ok=True)
                     v_expr, a_expr = self.dead_air_pruner.generate_select_expressions(
                         prune_res.keep_intervals, offset_seconds=0.0
                     )
-                    pruning_succeeded = False
                     if os.path.exists(asset_path) and os.path.getsize(asset_path) > 1000:
                         cut_cmd = [
                             "ffmpeg", "-y", "-i", asset_path,
@@ -626,7 +658,6 @@ class ClippingPipeline:
                             if os.path.exists(pruned_tmp_path):
                                 safe_remove(pruned_tmp_path)
 
-                    # BUG-L02 Transactional update: Only update candidate bounds and remap transcript IF pruning succeeded
                     if pruning_succeeded:
                         candidate.start_seconds = 0.0
                         candidate.end_seconds = prune_res.pruned_duration
@@ -637,66 +668,72 @@ class ClippingPipeline:
                             candidate_start=0.0,
                         )
                     else:
+                        prune_res = None
                         logger.info(
                             f"Dead-air pruning bypassed or failed for candidate '{candidate.candidate_id}'. "
                             f"Preserving original bounds [{candidate.start_seconds:.2f}, {candidate.end_seconds:.2f}] and source path."
                         )
 
-            rendered_clip = self.renderer.render_clip(
-                source_path=active_source_path,
+            # Generate JobPlan: portable, immutable contract between intelligence and compute
+            # Only intervals that were applied, or that a plan-only run leaves to do, are described.
+            plan_source_dur = prune_res.pruned_duration if pruning_succeeded else source_dur
+            job_plan = self.intelligence_stage.generate_plan(
                 candidate=candidate,
+                source_path=active_source_path,
+                transcript=active_transcript,
                 profile=render_profile,
                 output_dir=self.output_dir,
-                transcript=active_transcript,
+                source_metadata={**(job.source_metadata or {}), "duration": plan_source_dur},
+                prune_result=prune_res,
+                plan_id=f"plan-{candidate.candidate_id}",
+                pre_pruned=pruning_succeeded,
             )
+            job.job_plan = job_plan
 
-            # Clean up pruned temp file if one was produced
-            if active_source_path != asset_path and os.path.exists(active_source_path):
-                safe_remove(active_source_path)
-
-            # Creative Intelligence: Gemini Strategic FLUX Evaluation - Purged as requested
-
-            # Post-render Automated B-Roll Overlay if requested by caller
-            broll_telemetry = None
-            if enable_broll and self.b_roll_engine and active_transcript:
-                words = []
-                for seg in active_transcript.segments:
-                    words.extend(seg.words)
-                broll_out_path = os.path.join(
-                    self.output_dir,
-                    f"{os.path.splitext(os.path.basename(rendered_clip.file_path))[0]}_broll.mp4"
+            if plan_only:
+                # Nothing was rendered, so the job is waiting for a person, not finished.
+                job.status = JobStatus.REVIEW_REQUIRED
+                self.journal.record_stage_checkpoint(
+                    job,
+                    JobStage.REVIEWED,
+                    {
+                        **viability_checkpoint,
+                        "plan_id": job_plan.plan_id,
+                        "plan_fingerprint": job_plan.compute_fingerprint(),
+                        "dry_run_plan": True,
+                    },
                 )
-                broll_res = self.b_roll_engine.apply_broll_overlay(
-                    video_path=rendered_clip.file_path,
-                    output_path=broll_out_path,
-                    words=words,
-                    candidate=candidate,
-                    clip_start=0.0 if enable_deadair_pruning else candidate.start_seconds,
-                    clip_end=candidate.duration_seconds if enable_deadair_pruning else candidate.end_seconds,
-                    assets_dir=broll_assets_dir,
-                )
-                broll_telemetry = broll_res.to_dict()
-                if broll_res.applied:
-                    prev_path = rendered_clip.file_path
-                    rendered_clip.file_path = broll_res.output_video_path
-                    if broll_res.file_hash:
-                        rendered_clip.file_hash = broll_res.file_hash
-                    if prev_path != rendered_clip.file_path and os.path.exists(prev_path):
-                        try:
-                            os.remove(prev_path)
-                        except OSError:
-                            pass
+                return job
 
+            # Execute rendering via pluggable ComputeProvider / RenderStage
+            try:
+                render_result = self.render_stage.execute(
+                    plan=job_plan,
+                    enable_broll=enable_broll,
+                    broll_assets_dir=broll_assets_dir,
+                )
+            finally:
+                # Clean up pruned temp file if one was produced
+                if active_source_path != asset_path and os.path.exists(active_source_path):
+                    safe_remove(active_source_path)
+
+            if not render_result.success:
+                raise RenderingError(f"Rendering failed: {render_result.error_message}")
+
+            rendered_clip = render_result.to_rendered_clip()
             job.rendered_clip = rendered_clip
+
             checkpoint_payload = {
                 "clip_id": rendered_clip.clip_id,
                 "file_path": rendered_clip.file_path,
                 "sha256": rendered_clip.file_hash,
+                "plan_fingerprint": job_plan.compute_fingerprint(),
+                "compute_provider": render_result.provider_name,
             }
             if deadair_telemetry:
                 checkpoint_payload["deadair_pruned"] = deadair_telemetry
-            if broll_telemetry:
-                checkpoint_payload["broll_overlay"] = broll_telemetry
+            if "broll_overlay" in render_result.telemetry:
+                checkpoint_payload["broll_overlay"] = render_result.telemetry["broll_overlay"]
 
             self.journal.record_stage_checkpoint(
                 job,
@@ -710,7 +747,7 @@ class ClippingPipeline:
             qa_report = job.qa_report
 
         if not qa_report:
-            qa_report = self.verifier.verify_clip(rendered_clip, candidate)
+            qa_report = self.validation_stage.verify(rendered_clip, candidate)
             job.qa_report = qa_report
             if qa_report.status == "FAILED":
                 err = f"QA verification failed for clip '{rendered_clip.clip_id}': {qa_report.errors}"
@@ -722,29 +759,14 @@ class ClippingPipeline:
                 "errors": qa_report.errors,
                 "warnings": qa_report.warnings,
             }
-            risk_db_path = getattr(getattr(self.rights_policy, "db", None), "db_path", None) or getattr(
-                getattr(self.journal, "db", None), "db_path", None
+            audio_risk = self.validation_stage.audit_audio(
+                rendered_clip,
+                video_id=job.video_id,
+                source_metadata=job.source_metadata,
+                dry_run=dry_run,
             )
-            if risk_db_path and os.path.exists(risk_db_path):
-                try:
-                    from ..audio.risk_analyzer import AudioRiskAnalyzer
-
-                    audio_risk = AudioRiskAnalyzer(db_path=risk_db_path).analyze_clip(
-                        video_id=job.video_id,
-                        clip_id=rendered_clip.clip_id,
-                        file_path=rendered_clip.file_path,
-                        metadata=getattr(job, "source_metadata", None),
-                    )
-                    qa_checkpoint["audio_risk"] = audio_risk.to_dict()
-                    if is_legal_officer_enabled() and not dry_run and audio_risk.match_status == "DETECTED_MATCH" and not audio_risk.replacement_audio_path:
-                        err = f"Audio risk check flagged DETECTED_MATCH for '{rendered_clip.clip_id}'; operator review or licensed audio replacement required before publish."
-                        self.journal.mark_failed(job, err)
-                        raise PermissionError(err)
-                except PermissionError:
-                    raise
-                except Exception as risk_ex:
-                    logger.warning(f"Audio risk analysis skipped cleanly: {risk_ex}")
-
+            if audio_risk is not None:
+                qa_checkpoint["audio_risk"] = audio_risk
             self.journal.record_stage_checkpoint(
                 job, JobStage.QA_VERIFIED, qa_checkpoint
             )
@@ -756,7 +778,7 @@ class ClippingPipeline:
         if JobStage.HANDED_OFF.value in job.checkpoints and job.handoff_receipt:
             handoff_receipt = job.handoff_receipt
         else:
-            handoff_receipt = self.publisher.publish_clip(
+            handoff_receipt = self.handoff_stage.execute(
                 rendered_clip=rendered_clip,
                 candidate=candidate,
                 rights_manifest=manifest,
@@ -841,25 +863,14 @@ class ClippingPipeline:
                 segments=[],
             )
 
-        try:
-            candidates = self.detector.detect_candidates(
-                transcript, min_duration=min_duration, max_duration=max_duration, heatmap=heatmap_data
-            )
-        except TypeError:
-            try:
-                candidates = self.detector.detect_candidates(
-                    transcript, min_duration=min_duration, max_duration=max_duration
-                )
-            except TypeError:
-                candidates = self.detector.detect_candidates(transcript)
+        candidates = self.intelligence_stage.detect(
+            transcript, min_duration=min_duration, max_duration=max_duration, heatmap_data=heatmap_data
+        )
 
         if not candidates:
             raise RuntimeError(f"No valid highlight moments detected for video '{video_id}' within duration bounds.")
 
-        scored_candidates = [
-            self.scorer.score_candidate(c, transcript, heatmap=heatmap_data)
-            for c in candidates
-        ]
+        scored_candidates = self.intelligence_stage.score(candidates, transcript, heatmap_data)
         from ..detection.solid_shorts import SolidShortsDecider
         decider = SolidShortsDecider()
         decision = decider.decide(
@@ -897,20 +908,25 @@ class ClippingPipeline:
                 except Exception:
                     pass
 
-            rendered_job = self._process_candidate_lifecycle(
-                job=job,
-                candidate=cand,
-                transcript=transcript,
-                asset_path=asset_path,
-                probe_info=probe_info,
-                manifest=manifest,
-                render_profile=render_profile,
-                auto_approve_threshold=auto_approve_threshold,
-                dry_run=dry_run,
-                enable_deadair_pruning=enable_deadair_pruning,
-                enable_broll=enable_broll,
-                broll_assets_dir=broll_assets_dir,
-            )
+            try:
+                rendered_job = self._process_candidate_lifecycle(
+                    job=job,
+                    candidate=cand,
+                    transcript=transcript,
+                    asset_path=asset_path,
+                    probe_info=probe_info,
+                    manifest=manifest,
+                    render_profile=render_profile,
+                    auto_approve_threshold=auto_approve_threshold,
+                    dry_run=dry_run,
+                    enable_deadair_pruning=enable_deadair_pruning,
+                    enable_broll=enable_broll,
+                    broll_assets_dir=broll_assets_dir,
+                )
+            except Exception as exc:
+                if job.status != JobStatus.FAILED:
+                    self.journal.mark_failed(job, str(exc))
+                raise
             completed_jobs.append(rendered_job)
 
         return completed_jobs
@@ -938,8 +954,6 @@ class ClippingPipeline:
                 asset_path = self.asset_provider.resolve_asset(video_id, manifest)
                 transcript = self.transcriber.transcribe(asset_path, video_id)
             except Exception:
-                # In preview mode, do not stall on multi-gigabyte media downloads.
-                # If neither cache nor online captions are available, proceed to heatmap-based candidate synthesis.
                 pass
 
         heatmap_data = None
@@ -964,27 +978,10 @@ class ClippingPipeline:
                 segments=[],
             )
 
-        try:
-            candidates = self.detector.detect_candidates(
-                transcript,
-                min_duration=min_duration,
-                max_duration=max_duration,
-                heatmap=heatmap_data,
-            )
-        except TypeError:
-            try:
-                candidates = self.detector.detect_candidates(
-                    transcript,
-                    min_duration=min_duration,
-                    max_duration=max_duration,
-                )
-            except TypeError:
-                candidates = self.detector.detect_candidates(transcript)
-        scored = [self.scorer.score_candidate(c, transcript, heatmap=heatmap_data) for c in candidates]
-        scored.sort(key=lambda c: c.score, reverse=True)
-        # BUG-10 fix: Suppress overlapping candidates on scored candidates
-        deduped = suppress_overlapping_candidates(scored)
-        return deduped
+        candidates = self.intelligence_stage.detect(
+            transcript, min_duration=min_duration, max_duration=max_duration, heatmap_data=heatmap_data
+        )
+        return suppress_overlapping_candidates(self.intelligence_stage.score(candidates, transcript, heatmap_data))
 
 
 PipelineCoordinator = ClippingPipeline

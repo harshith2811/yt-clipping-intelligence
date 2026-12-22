@@ -2,7 +2,7 @@
 Modular subcommand execution modules for YouTube Clipping Intelligence Platform CLI.
 """
 
-from .pipeline import build_pipeline, cmd_run
+from .pipeline import build_pipeline, cmd_run, cmd_clip
 from .discovery import cmd_discovery, cmd_heatmap, cmd_trends, cmd_channels, cmd_daemon
 from .jobs import cmd_jobs_list, cmd_jobs_inspect, cmd_jobs_retry, cmd_jobs, cmd_queue, cmd_dlq
 from .diagnostics import cmd_doctor, cmd_autoprobe, cmd_config_validate
@@ -23,6 +23,7 @@ from .studio import cmd_studio
 __all__ = [
     "build_pipeline",
     "cmd_run",
+    "cmd_clip",
     "cmd_discovery",
     "cmd_heatmap",
     "cmd_trends",

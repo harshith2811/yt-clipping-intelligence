@@ -827,6 +827,7 @@ class ClipJob:
     rendered_clip: Optional[RenderedClip] = None
     qa_report: Optional[QAReport] = None
     handoff_receipt: Optional[HandoffReceipt] = None
+    job_plan: Optional[Any] = None
     checkpoints: Dict[str, Any] = field(default_factory=dict)
     error_message: Optional[str] = None
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
@@ -867,6 +868,7 @@ class ClipJob:
             "rendered_clip": self.rendered_clip.to_dict() if self.rendered_clip else None,
             "qa_report": self.qa_report.to_dict() if self.qa_report else None,
             "handoff_receipt": self.handoff_receipt.to_dict() if self.handoff_receipt else None,
+            "job_plan": self.job_plan.to_dict() if self.job_plan and hasattr(self.job_plan, "to_dict") else self.job_plan,
             "checkpoints": self.checkpoints,
             "error_message": self.error_message,
             "created_at": self.created_at,
@@ -889,6 +891,7 @@ class ClipJob:
             rendered_clip=RenderedClip.from_dict(data["rendered_clip"]) if data.get("rendered_clip") else None,
             qa_report=QAReport.from_dict(data["qa_report"]) if data.get("qa_report") else None,
             handoff_receipt=HandoffReceipt.from_dict(data["handoff_receipt"]) if data.get("handoff_receipt") else None,
+            job_plan=data.get("job_plan"),
             checkpoints=data.get("checkpoints", {}),
             error_message=data.get("error_message"),
             created_at=data.get("created_at", datetime.now(timezone.utc).isoformat()),
