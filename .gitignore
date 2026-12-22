@@ -168,3 +168,7 @@ data/credentials/
 
 # Legacy Archives
 archive/
+
+# --- Local agent prompts (contain local paths) ---
+AGENT_HANDOFF_PROMPT.md
+MASTER_BUILD_PROMPT.md
