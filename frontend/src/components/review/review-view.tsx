@@ -246,7 +246,12 @@ function IntentCard({
         </div>
 
         <div className="grid gap-4 md:grid-cols-[180px_1fr]">
-          <div className="w-full max-w-[180px] aspect-[9/16] rounded-lg overflow-hidden bg-muted border border-border flex items-center justify-center">
+          <div
+            className={cn(
+              'w-full max-w-[180px] rounded-lg overflow-hidden bg-muted border border-border flex items-center justify-center',
+              preview || intent.has_preview ? 'aspect-[9/16]' : 'min-h-20'
+            )}
+          >
             {preview ? (
               <video
                 src={preview.video.url}
