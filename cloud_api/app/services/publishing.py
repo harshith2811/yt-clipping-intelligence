@@ -245,3 +245,117 @@ async def settle(
                 payload={"intent_id": str(result.intent_id), "job_id": str(job_id),
                          "provider_video_id": result.provider_video_id},
             )
+
+
+# --------------------------------------------------------------------------- review queue
+
+_REVIEW_STATES = ("REVIEW_REQUIRED", "APPROVED", "PUBLISHING", "PUBLISHED", "RECONCILE_REQUIRED", "FAILED", "CANCELED")
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+async def list_intents(
+    conn: asyncpg.Connection, user: UserPrincipal, workspace_id: UUID | None, states: list[str], limit: int
+) -> list[dict[str, Any]]:
+    """Intents in the caller's workspaces, newest first, with what a reviewer must see to approve.
+
+    ``metadata_hash`` is recomputed from the stored metadata, and ``artifacts`` are the rendered
+    files of the bound job, so approving echoes back exactly what was shown.
+    """
+    rows = await conn.fetch(
+        """
+        SELECT i.id, i.workspace_id, i.job_id, i.clip_id, i.platform, i.destination_ref, i.state, i.metadata,
+               i.artifact_sha256, i.approved_by, i.approved_at, i.provider_video_id, i.last_error,
+               i.created_at, i.updated_at, m.role,
+               coalesce((
+                   SELECT jsonb_agg(a) FROM jsonb_array_elements(j.result -> 'artifacts') a
+                   WHERE a ->> 'clip_id' = i.clip_id
+               ), '[]'::jsonb) AS artifacts,
+               EXISTS (
+                   SELECT 1 FROM public.previews p
+                   WHERE p.workspace_id = i.workspace_id AND p.clip_id = i.clip_id AND p.kind = 'video'
+                     AND p.status = 'UPLOADED' AND p.retention_expires_at > now()
+               ) AS has_preview
+        FROM public.publish_intents i
+        JOIN public.memberships m ON m.workspace_id = i.workspace_id AND m.user_id = $1
+        LEFT JOIN public.jobs j ON j.id = i.job_id
+        WHERE ($2::uuid IS NULL OR i.workspace_id = $2)
+          AND (cardinality($3::text[]) = 0 OR i.state = ANY($3::text[]))
+        ORDER BY (i.state IN ('REVIEW_REQUIRED', 'RECONCILE_REQUIRED')) DESC, i.created_at DESC
+        LIMIT $4
+        """,
+        user.user_id, workspace_id, states, limit,
+    )
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        metadata = dict(r["metadata"] or {})
+        artifacts = [
+            {k: a.get(k) for k in ("sha256", "duration_s", "width", "height", "byte_size")}
+            for a in (r["artifacts"] or []) if isinstance(a, dict)
+        ]
+        out.append({
+            "intent_id": str(r["id"]),
+            "workspace_id": str(r["workspace_id"]),
+            "job_id": str(r["job_id"]) if r["job_id"] else None,
+            "clip_id": r["clip_id"],
+            "platform": r["platform"],
+            "destination_ref": r["destination_ref"],
+            "state": r["state"],
+            "metadata": metadata,
+            "metadata_hash": publish_metadata_hash(r["platform"], r["destination_ref"], metadata),
+            "artifacts": artifacts,
+            "approved_sha256": r["artifact_sha256"],
+            "approved_by": str(r["approved_by"]) if r["approved_by"] else None,
+            "approved_at": _iso(r["approved_at"]),
+            "provider_video_id": r["provider_video_id"],
+            "last_error": r["last_error"],
+            "has_preview": r["has_preview"],
+            "can_edit": r["role"] in _EDITORS,
+            "created_at": _iso(r["created_at"]),
+            "updated_at": _iso(r["updated_at"]),
+        })
+    return out
+
+
+async def cancel_intent(conn: asyncpg.Connection, user: UserPrincipal, clip_id: str, intent_id: UUID) -> PublishState:
+    """Reject an intent before publishing starts (REVIEW_REQUIRED or APPROVED -> CANCELED)."""
+    missing = f"Publish intent not found for clip '{clip_id}'"
+    async with conn.transaction():
+        intent = await conn.fetchrow(
+            "SELECT id, workspace_id, state FROM public.publish_intents WHERE id = $1 AND clip_id = $2 FOR UPDATE",
+            intent_id, clip_id,
+        )
+        if intent is None:
+            raise not_found(missing)
+        await _require_editor(conn, intent["workspace_id"], user, missing)
+        if intent["state"] not in ("REVIEW_REQUIRED", "APPROVED"):
+            raise ApiError(409, ApiErrorCode.INVALID_STATE,
+                           f"Cannot cancel an intent in '{intent['state']}' state; publishing has already started")
+        await conn.execute("UPDATE public.publish_intents SET state = 'CANCELED' WHERE id = $1", intent["id"])
+        await audit.append(
+            conn, workspace_id=intent["workspace_id"], actor_type="user", actor_id=str(user.user_id),
+            event_type="PUBLISH_INTENT_CANCELED",
+            payload={"intent_id": str(intent["id"]), "clip_id": clip_id, "previous_state": intent["state"]},
+        )
+    return PublishState.CANCELED
+
+
+async def latest_previews(conn: asyncpg.Connection, user: UserPrincipal, workspace_id: UUID, clip_id: str
+                          ) -> dict[str, dict[str, Any]]:
+    """Newest live uploaded preview of each kind for a clip the caller's workspace owns."""
+    member = await conn.fetchval(
+        "SELECT 1 FROM public.memberships WHERE workspace_id = $1 AND user_id = $2", workspace_id, user.user_id)
+    if not member:
+        raise not_found("Preview not found")
+    rows = await conn.fetch(
+        """
+        SELECT DISTINCT ON (kind) kind, object_path, width, height, duration_s, sha256, retention_expires_at
+        FROM public.previews
+        WHERE workspace_id = $1 AND clip_id = $2 AND status = 'UPLOADED' AND retention_expires_at > now()
+        ORDER BY kind, created_at DESC
+        """,
+        workspace_id, clip_id,
+    )
+    return {r["kind"]: dict(r) for r in rows}

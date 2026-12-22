@@ -52,6 +52,26 @@ class SupabaseStorage:
             return signed
         return self._base + (signed if signed.startswith("/") else "/" + signed)
 
+    async def create_signed_download_url(self, bucket: str, object_path: str, expires_in: int = 600) -> str:
+        """Short-lived read URL so a reviewer's browser can play a preview without storage keys."""
+        url = f"{self._base}/object/sign/{quote(bucket, safe='')}/{quote(object_path, safe='/')}"
+        try:
+            response = await self._client.post(url, json={"expiresIn": int(expires_in)})
+        except httpx.HTTPError as exc:
+            raise StorageError(f"storage request failed: {type(exc).__name__}") from None
+        if response.status_code != 200:
+            raise StorageError(f"storage rejected signed download request (HTTP {response.status_code})")
+        try:
+            body = response.json()
+            signed = body.get("signedURL") or body.get("signedUrl")
+        except (ValueError, AttributeError):
+            raise StorageError("storage returned an unexpected signed download payload") from None
+        if not isinstance(signed, str) or not signed:
+            raise StorageError("storage returned an empty signed download URL")
+        if signed.startswith("http://") or signed.startswith("https://"):
+            return signed
+        return self._base + (signed if signed.startswith("/") else "/" + signed)
+
     async def object_size(self, bucket: str, object_path: str) -> Optional[int]:
         """Size in bytes of a stored object, or ``None`` when it does not exist."""
         url = f"{self._base}/object/info/{quote(bucket, safe='')}/{quote(object_path, safe='/')}"

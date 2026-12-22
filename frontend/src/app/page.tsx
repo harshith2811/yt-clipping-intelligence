@@ -75,6 +75,10 @@ const JobsView = dynamic(
   () => import('@/components/jobs/jobs-view').then((m) => m.JobsView),
   { loading: () => <WorkspaceSkeleton title="Job Queue" /> }
 );
+const ReviewView = dynamic(
+  () => import('@/components/review/review-view').then((m) => m.ReviewView),
+  { loading: () => <WorkspaceSkeleton title="Publish Review" /> }
+);
 const SettingsView = dynamic(
   () => import('@/components/settings/settings-view').then((m) => m.SettingsView),
   { loading: () => <WorkspaceSkeleton title="Settings" /> }
@@ -630,6 +634,11 @@ export default function DashboardPage() {
             SURFACE: DISTRIBUTED JOB QUEUE
            ========================================================================= */}
         {activeTab === 'jobs' && <JobsView />}
+
+        {/* =========================================================================
+            SURFACE: PUBLISH REVIEW (human approval before anything is posted)
+           ========================================================================= */}
+        {activeTab === 'review' && <ReviewView />}
 
         {/* =========================================================================
             SURFACE: SETTINGS & CONFIGURATION

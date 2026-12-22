@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Server,
   ListOrdered,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface NavItem {
@@ -32,6 +33,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'pipeline', label: 'Processing Pipeline', icon: Cpu },
   { id: 'devices', label: 'Compute Nodes', icon: Server },
   { id: 'jobs', label: 'Job Queue', icon: ListOrdered },
+  { id: 'review', label: 'Publish Review', icon: ShieldCheck },
   { id: 'settings', label: 'Settings & Telemetry', icon: Settings },
 ];
 

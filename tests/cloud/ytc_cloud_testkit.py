@@ -244,6 +244,9 @@ class StorageRecorder:
                 self.deleted.append(name)
                 self.objects.pop(name, None)
             return httpx.Response(200, json=[])
+        if path.startswith("/object/sign/"):
+            object_part = path.removeprefix("/object/sign/")
+            return httpx.Response(200, json={"signedURL": f"/object/sign/{object_part}?token=signed-read-token"})
         object_part = path.replace("/object/upload/sign/", "", 1)
         return httpx.Response(200, json={"url": f"/object/upload/sign/{object_part}?token=signed-upload-token"})
 
