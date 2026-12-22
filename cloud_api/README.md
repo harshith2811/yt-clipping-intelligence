@@ -18,6 +18,10 @@ A lean FastAPI service for Render Free. It coordinates edge workstations through
 | `POST` | `/api/v1/clips/{id}/intents` | user JWT (editor+) | Create a `REVIEW_REQUIRED` publish intent |
 | `POST` | `/api/v1/clips/{id}/approve` | user JWT (editor+) | Approve one intent, bound to artifact and metadata SHA-256 |
 | `POST` | `/api/v1/clips/{id}/resolve` | user JWT (editor+) | Record a human decision for `RECONCILE_REQUIRED` |
+| `GET` | `/api/v1/clips` | user JWT | Rendered clips of a workspace with their live intents; `?workspace_id=&limit=` |
+| `GET` | `/api/v1/clips/intents` | user JWT | Review queue: intents with metadata, its hash and the rendered artifacts; `?workspace_id=&state=&limit=` |
+| `POST` | `/api/v1/clips/{id}/cancel` | user JWT (editor+) | Reject an intent that is `REVIEW_REQUIRED` or `APPROVED` |
+| `GET` | `/api/v1/clips/{id}/preview` | user JWT | 10-minute signed read URLs for the newest live preview video and poster; `?workspace_id=` |
 | `GET` | `/join/{code}`, `/dist/{file}` | none (rate limited) | Windows installer and its hash-pinned payload |
 | `GET` | `/api/v1/health`, `/api/v1/health/ready` | none | Liveness / DB readiness |
 
