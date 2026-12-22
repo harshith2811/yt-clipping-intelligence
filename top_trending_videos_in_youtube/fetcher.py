@@ -443,7 +443,7 @@ class TopTrending10MFetcher:
 
     def _get_fallback_10m_videos(self) -> List[QualityTrendingVideo]:
         """Provides high-quality pre-verified fallback videos from 10M+ channels for offline reliability."""
-        return [
+        videos = [
             QualityTrendingVideo(
                 video_id="QdBZY2fkU-0",
                 url="https://www.youtube.com/watch?v=QdBZY2fkU-0",
@@ -598,3 +598,5 @@ class TopTrending10MFetcher:
                 clipping_suitability="High Potential (Strong Pacing & Topic Resonance)",
             ),
         ]
+        # Same minimum length as the live sources.
+        return [v for v in videos if v.duration_seconds >= 180.0]

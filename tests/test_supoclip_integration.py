@@ -224,13 +224,17 @@ def test_api_supoclip_templates(client):
     assert {"default", "hormozi", "mrbeast", "tiktok", "neon"}.issubset(t_ids)
 
 
-def test_api_supoclip_fonts(client):
+def test_api_supoclip_fonts(client, tmp_path, monkeypatch):
+    from yt_clipping.web.routers.supoclip import supoclip_adapter
+
+    (tmp_path / "Sample-Bold.ttf").write_bytes(b"font")  # data/fonts is not part of a checkout
+    monkeypatch.setattr(supoclip_adapter, "fonts_dir", str(tmp_path))
     res = client.get("/api/v1/supoclip/fonts")
     assert res.status_code == 200
     data = res.json()
     assert data["success"] is True
     assert isinstance(data["fonts"], list)
-    assert len(data["fonts"]) > 0
+    assert data["fonts"] == ["Sample-Bold"]
 
 
 def test_api_supoclip_score(client):

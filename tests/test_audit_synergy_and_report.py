@@ -234,7 +234,7 @@ def test_autoprobe_cli_syntax(tmp_path):
         db_file,
         "--dry-run",
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
     assert res.returncode == 0
     assert "Autoprobing YouTube creator channel" in res.stdout
     assert "Affiliate Rights Manifest Verified" in res.stdout

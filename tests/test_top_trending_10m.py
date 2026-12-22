@@ -76,8 +76,9 @@ def test_fetcher_clipping_score_calculation():
     assert score_low < score_high
 
 
-def test_fetcher_fallback_returns_10m_quality_videos():
+def test_fetcher_fallback_returns_10m_quality_videos(monkeypatch):
     """Ensures fallback returns pre-verified videos when offline."""
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)  # otherwise this calls the live API
     fetcher = TopTrending10MFetcher(api_key=None)
     videos = fetcher.get_top_trending_10m_list(limit=5)
     assert len(videos) == 5
