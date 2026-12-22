@@ -13,6 +13,8 @@ import {
   Settings,
   ChevronLeft,
   ChevronRight,
+  Server,
+  ListOrdered,
 } from 'lucide-react';
 
 interface NavItem {
@@ -28,6 +30,8 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'projects', label: 'Projects Archive', icon: FolderKanban },
   { id: 'publishing', label: 'Multi-Platform Publishing', icon: Share2 },
   { id: 'pipeline', label: 'Processing Pipeline', icon: Cpu },
+  { id: 'devices', label: 'Compute Nodes', icon: Server },
+  { id: 'jobs', label: 'Job Queue', icon: ListOrdered },
   { id: 'settings', label: 'Settings & Telemetry', icon: Settings },
 ];
 

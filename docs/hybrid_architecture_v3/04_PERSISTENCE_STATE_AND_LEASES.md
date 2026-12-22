@@ -1,4 +1,4 @@
-# 04 — Persistence, Distributed State & Lease Protocol
+# 04 — Persistence, Distributed State & Lease Protocol (V3.1 Hardened)
 
 ## 1. The Dual-Persistence Architecture
 
@@ -14,8 +14,7 @@ To guarantee both **zero-cost cloud scalability** and **100% offline edge autono
 │  Contains ZERO raw media, ZERO file paths, ZERO binary blobs.          │
 └───────────────────────────────────▲────────────────────────────────────┘
                                     │
-                         Sync via Outbound HTTPS
-                         POST /api/v1/worker/sync
+               WSS Realtime Push (<500ms) + POST /worker/sync
                                     │
 ┌───────────────────────────────────▼────────────────────────────────────┐
 │                    EDGE DATABASE: LOCAL SQLITE (WAL)                   │
@@ -71,10 +70,10 @@ WHERE state IN ('LEASED', 'RUNNING');
 ## 3. Atomic Lease Protocol & Monotonic Fencing
 
 ### 3.1 The Split-Brain Dilemma
-In distributed systems, a slow or stalled worker might resume processing after its lease has expired, overwriting newer revisions or duplicate-rendering clips. Architecture V3 solves this using **Monotonic Fencing Tokens**.
+In distributed systems, a slow or stalled worker might resume processing after its lease has expired, overwriting newer revisions or duplicate-rendering clips. Architecture V3.1 solves this using **Monotonic Fencing Tokens**.
 
 ### 3.2 The Atomic Claim Query
-When an edge worker polls for a new job, the cloud control plane runs an atomic transaction using row-level locking:
+When an edge worker claims a job, the cloud control plane runs an atomic transaction using row-level locking:
 
 ```sql
 WITH next_job AS (
@@ -102,65 +101,52 @@ WHERE j.id = n.id
 RETURNING j.id, j.job_type, j.fence, j.lease_expires_at;
 ```
 
-### 3.3 Lease Renewal & Fence Validation
-1. While the edge worker executes a stage, it sends a heartbeat every **30 seconds** in its sync call:
-   ```json
-   { "leases": [{ "job_id": "j_123", "fence": 8 }] }
-   ```
-2. The server extends `lease_expires_at = now() + interval '120 seconds'` **only if** the provided `fence` matches `jobs.fence` and `state IN ('LEASED', 'RUNNING')`.
-3. If a network disruption lasts longer than 120 seconds and another worker claims the job, the original worker's next sync request is rejected with `409 LEASE_STALE`. The worker immediately halts execution and aborts writing artifacts.
-
 ---
 
-## 4. Local SQLite & Filesystem Architecture
+## 4. Local SQLite Outbox Pattern (Zero-Loss Offline Telemetry)
 
-### 4.1 Canonical On-Disk Directory Structure
-```text
-<data-root>/
-├── state/
-│   ├── worker.sqlite3        # SQLite WAL database (schema, outbox, checkpoints)
-│   ├── worker.sqlite3-wal    # Write-Ahead Log
-│   └── instance.lock         # Single-process mutual exclusion file
-├── models/                   # Immutable AI weights (pinned SHA-256)
-│   └── faster-whisper/
-│       └── small-int8/
-├── cache/
-│   ├── audio/                # Content-addressed 16kHz mono audio tracks
-│   └── transcripts/          # Cached transcripts (keyed by source_hash + model)
-├── projects/
-│   └── <project-uuid>/
-│       ├── source/           # Downloaded media ranges
-│       ├── analysis/         # YuNet face tracking trajectories
-│       └── revisions/
-│           └── <revision-id>/
-│               ├── output.mp4       # Master 1080x1920 60fps Short
-│               ├── subtitles.ass    # Hormozi/Beast styled subtitles
-│               ├── manifest.json    # Immutability certificate & QA report
-│               ├── preview.mp4      # Lightweight 360p video (2.5 MB)
-│               └── poster.webp      # 1080x1920 thumbnail (35 KB)
-├── scratch/                  # Temporary render chunks (cleaned after render)
-└── logs/                     # Structured JSON logs (redacted PII)
+When internet drops, the worker must never lose stage progress, render manifests, or publishing receipts.
+
+Architecture V3.1 introduces a durable **SQLite Local Outbox**:
+
+```sql
+CREATE TABLE IF NOT EXISTS local_outbox (
+    event_id TEXT PRIMARY KEY,
+    event_type TEXT NOT NULL,
+    job_id TEXT NOT NULL,
+    fence INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    acked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_outbox_unacked ON local_outbox(acked_at) WHERE acked_at IS NULL;
 ```
 
-### 4.2 Two-Phase Disk Commit
-To ensure absolute resilience against power loss, blue screens, or worker kills:
-1. Every stage writes output to a temporary file: `output.mp4.part`.
-2. FFmpeg flushes and closes file handles.
-3. The worker verifies file integrity (checks video duration, non-zero file size, and computes `SHA-256`).
-4. **Phase 1 (Atomic Rename):** `os.replace("output.mp4.part", "output.mp4")` replaces the destination atomically on the same filesystem.
-5. **Phase 2 (SQLite Commit):** In a single SQLite transaction:
-   - The stage checkpoint is marked `COMPLETED`.
-   - The output artifact record is inserted.
-   - An outbox sync event (`STAGE_COMPLETED`) is enqueued.
-6. If the worker dies between Step 4 and Step 5, the startup reconciler discovers the valid `output.mp4` on disk, verifies its checksum against the manifest, and cleanly commits Step 5 without re-rendering.
+### Outbox Commit Transaction:
+When any pipeline stage finishes:
+1. The stage checkpoint is committed to `stage_checkpoints`.
+2. An outbox event (`STAGE_COMPLETED`) is inserted into `local_outbox`.
+3. Both happen within the **same atomic SQLite transaction**.
+4. When internet returns, the sync loop drains unacknowledged events and marks `acked_at = now()`, guaranteeing **100% at-least-once delivery**.
 
 ---
 
-## 5. Repository Quirk 1 Resolution: Server Restart Lease Recovery
+## 5. Crash & Reboot Resumption Flow
+
+If a Windows Update reboots the machine mid-render:
+1. Windows Task Scheduler starts `python -m yt_clipping.worker run` automatically.
+2. The daemon checks `data/checkpoints/` and finds the active job manifest.
+3. If `clip_c1.mp4` is already rendered and passed QA, it **skips re-rendering Clip 1**.
+4. If `clip_c2.mp4.part` was interrupted, it cleans up the partial file and resumes encoding Clip 2 from its cached keyframe trajectory.
+5. The worker immediately heartbeats the cloud, renewing its lease without dropping the job.
+
+---
+
+## 6. Repository Quirk 1 Resolution: Server Restart Lease Recovery
 
 ### The Bug in Previous Code (`job_manager.py:107–116`)
 ```python
-# PREVIOUS UNHEALTHY CODE:
+# PREVIOUS BUGGY CODE:
 conn.execute(
     """
     UPDATE render_jobs
@@ -173,10 +159,9 @@ conn.execute(
 ```
 *Why this broke distributed workers:* If the cloud container restarted or cycled, it marked all in-flight and queued jobs as `failed`, destroying user renders that were actively running on local edge workstations!
 
-### The Architecture V3 Fix
-In V3, startup reconciliation never fails active jobs:
+### The Architecture V3.1 Fix
 ```python
-# V3 DISTRIBUTED RECOVERY:
+# V3.1 DISTRIBUTED RECOVERY:
 conn.execute(
     """
     UPDATE render_jobs

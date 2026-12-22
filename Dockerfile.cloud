@@ -1,0 +1,56 @@
+# syntax=docker/dockerfile:1.7
+# ==============================================================================
+# YT-Clipper Cloud Control Plane — Render Free Web Service (<120 MB RAM)
+#
+# Contains ONLY: FastAPI + asyncpg + pydantic + PyJWT + cryptography + httpx + ytc_protocol.
+# Contains ZERO: OpenCV, PyTorch, NumPy, Whisper/CTranslate2, FFmpeg binaries.
+# The build fails if that ever changes (cloud_api.app.selfcheck).
+#
+# Build context is allowlisted by Dockerfile.cloud.dockerignore.
+#   docker build -f Dockerfile.cloud -t ytc-cloud-api .
+# ==============================================================================
+
+FROM python:3.11-slim AS build
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+COPY cloud_api/requirements.txt /tmp/requirements.txt
+RUN python -m venv /opt/venv \
+ && /opt/venv/bin/pip install --only-binary=:all: -r /tmp/requirements.txt \
+ && find /opt/venv -name '__pycache__' -type d -prune -exec rm -rf {} + \
+ && rm -rf /opt/venv/lib/python3.11/site-packages/pip /opt/venv/lib/python3.11/site-packages/setuptools
+
+# Installer payload: first-party wheels (never installed in this image) plus the hash lock.
+FROM python:3.11-slim AS dist
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 SOURCE_DATE_EPOCH=315532800
+COPY packages/ /src/
+RUN pip wheel --no-deps -w /dist /src/ytc_protocol /src/ytc_edge /src/ytc_backends \
+ && cp /src/locks/edge-windows-py311.lock /dist/
+
+FROM python:3.11-slim AS runtime
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app/packages/ytc_protocol/src:/app \
+    PATH=/opt/venv/bin:$PATH \
+    MALLOC_ARENA_MAX=2 \
+    PORT=8000 \
+    ENVIRONMENT=production \
+    RUN_MIGRATIONS_ON_START=0
+
+RUN useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin ytc
+COPY --from=build /opt/venv /opt/venv
+
+WORKDIR /app
+COPY packages/ytc_protocol/ packages/ytc_protocol/
+COPY cloud_api/ cloud_api/
+COPY --from=dist /dist/ dist/
+
+# Footprint gate: no media/ML packages, no ffmpeg, app import stays within budget.
+RUN python -m cloud_api.app.selfcheck --rss-budget-mb 120
+
+USER ytc
+EXPOSE 8000
+
+# Migrations (optional, opt-in) run in a short-lived process that exits before the
+# server starts, so the two never share the memory budget. Client IPs come from
+# TRUSTED_PROXY_HOPS in the app, so uvicorn's own proxy-header trust is disabled.
+CMD ["sh", "-c", "if [ \"$RUN_MIGRATIONS_ON_START\" = \"1\" ]; then python -m cloud_api.migrate || exit 1; fi; exec uvicorn cloud_api.app.main:create_app --factory --host 0.0.0.0 --port \"$PORT\" --workers 1 --no-access-log --no-proxy-headers --timeout-keep-alive 5 --limit-concurrency 64"]

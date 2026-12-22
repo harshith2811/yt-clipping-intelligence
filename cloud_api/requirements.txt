@@ -1,0 +1,11 @@
+# Cloud control plane runtime (Render Free, <120 MB RAM).
+# Deliberately excludes every media / ML dependency; enforced by cloud_api.app.selfcheck.
+fastapi==0.141.1
+starlette==1.6.0
+pydantic==2.13.4
+uvicorn==0.30.6
+asyncpg==0.32.0
+anyio==4.12.1
+httpx==0.28.1
+PyJWT==2.12.1
+cryptography==50.0.2

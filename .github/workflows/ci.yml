@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.11", "3.12"]
 
     steps:
       - name: Check out repository
@@ -36,8 +36,24 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          pip install -r cloud_api/requirements.txt
+          pip install -e packages/ytc_protocol -e packages/ytc_edge -e packages/ytc_backends
           pip install -e .
+          pip install pytest-asyncio
 
       - name: Run Pytest Suite
         run: |
-          pytest -v --durations=10
+          # Explicit paths and no pytest.ini addopts: the cloud and gate suites must always run here.
+          python -m pytest -o addopts= tests packages -v --durations=10
+
+  cloud-image:
+    name: Cloud image footprint gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # Fails if the image gains any media/ML dependency or exceeds the RSS budget.
+      - name: Build Dockerfile.cloud (runs cloud_api.app.selfcheck)
+        run: docker build -f Dockerfile.cloud -t ytc-cloud-api:ci .

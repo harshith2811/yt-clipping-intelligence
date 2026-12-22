@@ -1,0 +1,15 @@
+# Operator-defined tools. Jobs can only fill in the declared parameters.
+
+[backends.command.custom_ffmpeg]
+capabilities = ["custom.render.fast"]
+argv = ["ffmpeg", "-y", "-i", "{input}", "-c:v", "libx264", "-crf", "{param.crf:int}", "-f", "mp4", "{output}"]
+outputs = ["{param.clip_id}.mp4"]
+probe_cmd = ["ffmpeg", "-version"]
+
+# [backends.http.blender_worker]
+# capabilities = ["render.3d.blender"]
+# url = "http://192.168.1.150:9000/render"
+# allow_private = true
+# poll_url = "http://192.168.1.150:9000/status/{id}"
+# result_field = "output_url"
+# output = "clip.mp4"

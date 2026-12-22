@@ -1,4 +1,4 @@
-# 03 — Native vs Docker Deployment Strategy
+# 03 — Native vs Docker Deployment Strategy (V3.1 Hardened)
 
 ## 1. The Core Architectural Decision
 
@@ -11,6 +11,8 @@
 │                                                                        │
 │  Windows 10/11 Host                                                    │
 │  ├── Python 3.11/3.12 Virtualenv (.venv)                               │
+│  ├── Windows Kernel Execution Lock (SetThreadExecutionState)           │
+│  ├── Windows Task Scheduler (Self-Healing Boot & Auto-Restart)         │
 │  ├── Windows Job Object (Child Process Tree & Memory Cap)              │
 │  ├── Windows Credential Manager (Encrypted Token Vault)                │
 │  ├── Direct NVIDIA Driver (Direct NVENC / CUDA 12.4)                   │
@@ -35,53 +37,110 @@
 
 ---
 
-## 2. Decision Matrix: Native vs Docker Desktop vs Linux Docker
+## 2. Hardened Windows Supervisor Engineering
 
-| Evaluation Metric | Native Supervised Worker (Recommended) | Docker Desktop / WSL2 (Windows Host) | Docker Engine (Linux Edge Host) |
-|---|---|---|---|
-| **RAM Overhead** | **Lowest (~80–120 MB)** | **Extreme (4,000–8,000 MB)** due to WSL2 VM | Low (~150 MB) daemon overhead |
-| **GPU / NVENC Reliability** | **Direct native driver**; proven zero-friction NVENC | Dependent on WSL2 DirectX/CUDA translation | NVIDIA Container Toolkit required |
-| **Storage Performance** | **100% native NVMe I/O** | Slow on bind-mounted Windows paths (`/mnt/c/`) | Native ext4 / XFS performance |
-| **Credential Storage** | **Windows Credential Manager** (`win32cred`) | Plaintext environment or mounted secrets | Linux secret-service / keyring |
-| **Process Cleanup** | **Windows Job Object** (`KILL_ON_JOB_CLOSE`) | Container stop signals (`SIGTERM` -> `SIGKILL`) | cgroups and container lifecycle |
-| **Installation Friction** | Simple script / one-click launcher | Requires virtualization, WSL2, Docker Desktop | Standard apt/yum/docker packages |
-| **Licensing Constraints** | None (Standard Open Source) | Requires Docker Pro/Team license in commercial orgs | Docker CE is open-source Apache 2.0 |
+To make native execution bulletproof on consumer Windows machines, Architecture V3.1 introduces three system-level safeguards:
+
+### 2.1 The Windows Power & Sleep Governor (`SetThreadExecutionState`)
+Windows default power plans put laptops and desktops to sleep after 15–30 minutes of keyboard/mouse inactivity. This kills background video renders mid-stream.
+
+Architecture V3.1 integrates directly with the Windows Kernel via `ctypes`:
+```python
+import ctypes
+import logging
+
+logger = logging.getLogger("yt_clipping.power")
+
+# Windows Kernel Thread Execution Flags
+ES_CONTINUOUS        = 0x80000000
+ES_SYSTEM_REQUIRED   = 0x00000001
+ES_AWAYMODE_REQUIRED = 0x00000040
+
+class WindowsPowerGovernor:
+    """
+    Prevents Windows from entering sleep or hibernation while jobs are active,
+    while allowing the computer monitor to turn off normally to save power.
+    """
+    @staticmethod
+    def acquire_execution_lock():
+        try:
+            res = ctypes.windll.kernel32.SetThreadExecutionState(
+                ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_AWAYMODE_REQUIRED
+            )
+            if res:
+                logger.info("[+] Acquired Windows Execution Lock: Sleep prevented during rendering.")
+        except Exception as e:
+            logger.warning(f"[-] Could not set thread execution state: {e}")
+
+    @staticmethod
+    def release_execution_lock():
+        try:
+            ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS)
+            logger.info("[*] Released Windows Execution Lock: Normal sleep restored.")
+        except Exception as e:
+            logger.warning(f"[-] Could not release thread execution state: {e}")
+```
+* **Behavior:** When an active job is leased or queued, `acquire_execution_lock()` runs. The screen can shut off, but the CPU, GPU, and network remain at 100% full power. When the queue is empty, `release_execution_lock()` restores normal sleep.
 
 ---
 
-## 3. Native Supervisor Implementation (Windows Reference)
+### 2.2 Self-Healing Windows Task Scheduler Service
+To survive unexpected Windows Update reboots or power cycles:
+1. The worker registers in Windows Task Scheduler:
+   - **Trigger:** "At system startup" AND "At user log on".
+   - **Restart on failure:** "If the service stops, restart every 1 minute indefinitely".
+2. When Windows boots at 3:00 AM after a patch, the daemon starts automatically before any user opens a browser.
+3. It discovers unfinished checkpoints in `data/checkpoints/` and resumes rendering immediately.
 
-### 3.1 Windows Job Object Integration
-On Windows, a Python supervisor process can create an operating system **Job Object**. When child processes (such as `ffmpeg.exe` or `asr_runner.py`) are spawned, they are assigned to the Job Object with:
-1. `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`: If the supervisor process terminates, crashes, or is killed in Task Manager, the operating system kernel instantly terminates all child FFmpeg and Python worker processes, preventing orphaned render tasks.
-2. `JOB_OBJECT_LIMIT_PROCESS_MEMORY`: Hard per-process RAM limits.
-3. `BELOW_NORMAL_PRIORITY_CLASS`: Keeps the user's interactive workstation smooth and responsive during long rendering passes.
+---
 
-### 3.2 Secure Token Vault via Windows Credential Manager
-Social media OAuth refresh tokens (YouTube, Instagram, Facebook) and the edge pairing secret are **never** written to plaintext JSON files. They are saved directly into the Windows Credential Manager (`win32cred` / `keyring` library) under the target `YTClipper/Tokens/{AccountID}`.
+### 2.3 Antivirus & Windows Defender File-Lock Resilience
+Windows Defender or search indexers periodically lock `.part` video files for 200–500ms to scan for malware, causing transient `PermissionError: [WinError 32] The process cannot access the file because it is being used by another process`.
 
-### 3.3 The Worker CLI Commands
-The native worker is controlled via a simple Python CLI:
+V3.1 wraps all atomic renames in an **exponential backoff retry decorator**:
+```python
+import time
+import os
+import shutil
 
-```powershell
-# 1. Environment Doctor: Verifies GPU driver, NVENC, FFmpeg, and VRAM
-python -m yt_clipping.worker doctor
-
-# 2. Run Worker in Balanced Profile (Default)
-python -m yt_clipping.worker run --profile balanced
-
-# 3. Run Standalone Studio (Loopback Web UI on port 8765)
-python -m yt_clipping.worker studio --port 8765
+def atomic_replace_resilient(src: str, dst: str, max_retries: int = 5):
+    """Atomically replaces src with dst, retrying against transient Windows file locks."""
+    for attempt in range(max_retries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == max_retries - 1:
+                # Fallback to copy + unlink if replace is persistently blocked
+                shutil.copy2(src, dst)
+                os.remove(src)
+                return
+            time.sleep(0.15 * (2 ** attempt))
 ```
 
 ---
 
-## 4. Optional Docker Deployment Profile
+## 3. Windows Job Object Integration
+On Windows, child processes (such as `ffmpeg.exe` or `asr_runner.py`) are assigned to a Windows **Job Object**:
+1. `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`: If the supervisor process terminates, crashes, or is killed in Task Manager, the operating system kernel instantly terminates all child FFmpeg and Python worker processes, preventing orphaned render tasks.
+2. `JOB_OBJECT_LIMIT_PROCESS_MEMORY`: Hard per-process RAM limits.
+3. `BELOW_NORMAL_PRIORITY_CLASS`: Keeps the user's interactive workstation smooth and responsive during long rendering passes.
+
+---
+
+## 4. Secure Token Vault via Windows Credential Manager
+Social media OAuth refresh tokens (YouTube, Instagram, Facebook) and the edge pairing secret are **never** written to plaintext JSON files. They are saved directly into the Windows Credential Manager (`win32cred` / `keyring` library) under the target `YTClipper/Tokens/{AccountID}`.
+
+In addition (Hardened ADR-16), tokens are backed up as an **AES-256-GCM encrypted vault blob** (`social_tokens.vault`) that can be safely synced to the user's Google Drive or OneDrive.
+
+---
+
+## 5. Optional Docker Deployment Profile
 
 For headless servers, Linux edge boxes, or users requiring container isolation, a multi-stage Docker architecture is specified:
 
-### 4.1 Base Container Configuration (`compose.yaml`)
 ```yaml
+# compose.yaml — CPU Baseline
 services:
   edge:
     image: yt-clipper-edge:v3-cpu
@@ -116,38 +175,9 @@ services:
       retries: 3
 ```
 
-### 4.2 GPU Overlay Configuration (`compose.gpu.yaml`)
-```yaml
-services:
-  edge:
-    image: yt-clipper-edge:v3-cuda
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu, video]
-    environment:
-      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
-      EDGE_GPU_ENABLED: "true"
-```
-
-### 4.3 WSL2 Resource Tuning (`%UserProfile%\.wslconfig`)
-If Docker Desktop must be used on Windows, the user must constrain WSL2 memory to prevent it from starving Windows:
-```ini
-[wsl2]
-memory=8GB
-processors=4
-swap=2GB
-localhostForwarding=true
-```
-
 ---
 
-## 5. Mandatory Deployment Parity Gate
-
-Before Docker can be certified as an active runner on any workstation, it must pass the **15-Point Parity Gate**:
+## 6. Mandatory Deployment Parity Gate (15 Points)
 
 1. [ ] **Hardware NVENC Probing:** `ffmpeg -encoders` reports operational `h264_nvenc`.
 2. [ ] **Actual Hardware Encode:** Successfully renders a 10-second test video using NVENC at >150 FPS.

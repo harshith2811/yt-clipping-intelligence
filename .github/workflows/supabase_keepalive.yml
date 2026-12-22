@@ -1,0 +1,24 @@
+name: Supabase Keepalive Ping
+
+on:
+  schedule:
+    # Runs at 00:00 every 4 days to prevent Supabase 7-day auto-pause on free tier
+    - cron: '0 0 */4 * *'
+  workflow_dispatch:
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Cloud API Ready Endpoint
+        env:
+          CLOUD_API_URL: ${{ secrets.CLOUD_API_URL }}
+        run: |
+          if [ -z "$CLOUD_API_URL" ]; then
+            echo "::error::CLOUD_API_URL secret is not set; the Supabase project WILL pause after 7 idle days."
+            exit 1
+          fi
+          echo "Pinging $CLOUD_API_URL/api/v1/health/ready..."
+          # Render Free needs up to a minute to wake; a real failure must fail the job.
+          curl --fail --silent --show-error --max-time 90 --retry 5 --retry-delay 15 --retry-all-errors \
+            "$CLOUD_API_URL/api/v1/health/ready"

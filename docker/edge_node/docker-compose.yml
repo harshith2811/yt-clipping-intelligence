@@ -1,0 +1,25 @@
+services:
+  ytc-edge:
+    build:
+      context: ../..
+      dockerfile: docker/edge_node/Dockerfile
+    container_name: ytc-edge-worker
+    restart: unless-stopped
+    environment:
+      - CLOUD_API_URL=${CLOUD_API_URL:-}
+      # Only needed for the first start; the code is single-use.
+      - PAIRING_CODE=${PAIRING_CODE:-}
+    volumes:
+      - ytc-edge-data:/home/ytc/.config/ytclipper
+      - ./backends.toml:/home/ytc/.config/ytclipper/backends.toml:ro
+    # GPU passthrough (requires the NVIDIA Container Toolkit):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - { driver: nvidia, count: all, capabilities: [gpu] }
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  ytc-edge-data:
