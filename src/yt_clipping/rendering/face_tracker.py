@@ -142,8 +142,11 @@ class FaceFocusedFramer:
         if center_x % 2 != 0:
             center_x -= 1
 
-        # Frame step interval based on sample_fps
-        frame_step = max(1, int(fps / self.sample_fps))
+        # Sample by time, not by an integer frame step: int(23.98 / 12) is 1,
+        # which sampled every frame and halved the optimizer's real limits.
+        sample_interval = 1.0 / self.sample_fps
+        effective_sample_fps = min(self.sample_fps, float(fps))
+        next_sample_t = 0.0
         start_frame = int(start_seconds * fps)
         total_frames = int(duration_seconds * fps)
 
@@ -172,18 +175,21 @@ class FaceFocusedFramer:
         decimate_step = 2 if self.sample_fps > 6.0 else 1
 
         for i in range(total_frames):
-            if i % frame_step != 0:
+            t_rel = float(i) / fps
+            if t_rel + 1e-6 < next_sample_t:
                 # Accelerated sampling: skip pixel decoding for unneeded intermediate frames
                 if not cap.grab():
                     break
                 continue
+            next_sample_t += sample_interval
+            if next_sample_t <= t_rel:
+                next_sample_t = t_rel + sample_interval
 
             ret, frame = cap.read()
             if not ret or frame is None:
                 break
 
             num_samples += 1
-            t_rel = float(i) / fps
             sample_timestamps.append(t_rel)
 
             # Scene jump detection via 32-bin HSV color histogram correlation
@@ -310,7 +316,7 @@ class FaceFocusedFramer:
                 canvas_width=src_w,
                 crop_width=crop_w,
                 crop_height=crop_h,
-                fps=self.sample_fps,
+                fps=effective_sample_fps,
             )
             median_x = int(np.median(opt_res.smoothed_crop_x)) if len(opt_res.smoothed_crop_x) > 0 else center_x
             if median_x % 2 != 0:
