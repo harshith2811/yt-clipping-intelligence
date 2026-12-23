@@ -28,6 +28,7 @@ Status on 2026-12-22. Nothing below has run against live Supabase, Render, YouTu
 - Edge image on Linux with real ffprobe: gate 3 passes.
 - Studio in headless Chrome: sign-in, hardware list, pairing command, job create and cancel (checked in the database), reload.
 
+- Caption fonts: 21 SIL OFL fonts ship in `data/fonts` with `OFL.txt` and `FONTS.md`. The SupoClip templates that used the unlicensed `THEBOLDFONT` now use Anton; `tests/test_caption_fonts.py` checks every template font ships, every shipped font is OFL and credited, and that libass selects it.
 - Four-layer pipeline split (`src/yt_clipping/orchestration/{job_plan.py,compute,stages}`): `tests/test_modular_regressions.py` covers plan losslessness, output verification, plan-only runs, failure states and the CLI.
 
 ## Not verified
@@ -39,6 +40,5 @@ Status on 2026-12-22. Nothing below has run against live Supabase, Render, YouTu
 
 ## Not built
 
-- Caption fonts in a fresh checkout: `data/fonts` is git-ignored. Without them libass falls back to a system font: on Windows `THEBOLDFONT` became Arial Bold and the caption still rendered (checked 2026-12-22); on Linux it is whatever fontconfig picks (not checked). 21 of the 22 fonts are SIL OFL; `THEBOLDFONT.ttf` (used by four SupoClip templates) has no licence in the file and is marked "free version".
 - OAuth sign-in for publishing accounts. Store tokens with `ytc-edge secret set`.
 - A rights check before ingesting platform URLs.
