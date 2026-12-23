@@ -67,6 +67,14 @@ const PipelineView = dynamic(
   () => import('@/components/pipeline/pipeline-view').then((m) => m.PipelineView),
   { loading: () => <WorkspaceSkeleton title="Processing Pipeline" /> }
 );
+const DevicesView = dynamic(
+  () => import('@/components/devices/devices-view').then((m) => m.DevicesView),
+  { loading: () => <WorkspaceSkeleton title="Compute Nodes" /> }
+);
+const JobsView = dynamic(
+  () => import('@/components/jobs/jobs-view').then((m) => m.JobsView),
+  { loading: () => <WorkspaceSkeleton title="Job Queue" /> }
+);
 const SettingsView = dynamic(
   () => import('@/components/settings/settings-view').then((m) => m.SettingsView),
   { loading: () => <WorkspaceSkeleton title="Settings" /> }
@@ -612,6 +620,16 @@ export default function DashboardPage() {
             SURFACE: PIPELINE GOVERNOR & HARDWARE TELEMETRY
            ========================================================================= */}
         {activeTab === 'pipeline' && <PipelineView />}
+
+        {/* =========================================================================
+            SURFACE: COMPUTE NODES & DISTRIBUTED HARDWARE
+           ========================================================================= */}
+        {activeTab === 'devices' && <DevicesView />}
+
+        {/* =========================================================================
+            SURFACE: DISTRIBUTED JOB QUEUE
+           ========================================================================= */}
+        {activeTab === 'jobs' && <JobsView />}
 
         {/* =========================================================================
             SURFACE: SETTINGS & CONFIGURATION

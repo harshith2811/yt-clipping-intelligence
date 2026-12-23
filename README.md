@@ -14,6 +14,7 @@ An enterprise-grade, research-driven autonomous video discovery, audience retent
 
 ## 📖 Table of Contents
 - [1. System Architecture](#1-system-architecture)
+- [1.1 Local-First Hybrid Architecture V3.1](#11-local-first-hybrid-architecture-v31)
 - [2. Key Capabilities & Innovations](#2-key-capabilities--innovations)
 - [3. Hardware Concurrency & Resource Governance](#3-hardware-concurrency--resource-governance)
 - [4. Multi-Tenant External AI Video Ingestion](#4-multi-tenant-external-ai-video-ingestion)
@@ -75,6 +76,44 @@ flowchart TD
     JobMgr <--> StudioFrontend
     PublishTab --> SocialNetworks
 ```
+
+---
+
+### 1.1 Local-First Hybrid Architecture V3.1
+
+The platform is decoupled into a slim, ₹0-spend Cloud Control Plane and autonomous Local Edge Workers:
+
+```
+[ Supabase Free (Postgres 15, Auth, Realtime, Storage) ]
+                            │
+               [ Render Free Web Service ]
+             (cloud_api: <120 MB RAM, ₹0/mo)
+             - Web UI & REST / Realtime API
+             - Monotonic Lease Fencing (fence_seq)
+             - Ephemeral 720p Micro-Preview Grants
+                            │  HTTPS / Phoenix WS
+         ┌──────────────────┴──────────────────┐
+         │                                     │
+[ Local Edge Node 1 (GTX 1650) ]     [ Local Edge Node 2 (Wi-Fi Laptop) ]
+- packages/ytc_protocol              - packages/ytc_protocol
+- packages/ytc_edge                  - packages/ytc_edge
+- packages/ytc_backends              - packages/ytc_backends
+- SQLite WAL (Offline Autonomy)      - SQLite WAL (Offline Autonomy)
+- Subprocess Faster-Whisper          - Subprocess Faster-Whisper
+- YuNet ONNX & Smart Reframe         - YuNet ONNX & Smart Reframe
+- NVENC / libx264 Rendering          - CPU Rendering / Proxy Gen
+```
+
+#### Modular Packages
+- **`packages/ytc_protocol`**: Pydantic v2 wire contracts, pairing crypto, and `JobSpec` DAG definitions.
+- **`packages/ytc_edge`**: Edge runtime, SQLite WAL state persistence, backend plugin router, and dual-channel sync loop.
+- **`packages/ytc_backends`**: Concrete compute plugins for FFmpeg, Faster-Whisper, YuNet face detection, ASS captions, layout composers, and social publishers.
+
+#### Guides & Documentation
+- [LAN & Wi-Fi Testing Guide](docs/LAN_TESTING_GUIDE.md): Connect a second laptop or WSL on the same Wi-Fi via a 1-line script.
+- [Backend Extensibility Guide](docs/BACKEND_PLUGIN_GUIDE.md): Plug any external CLI tool or HTTP service via `backends.toml` or Python entry points.
+- [Zero-Spend Deployment Guide](docs/DEPLOY_RENDER_SUPABASE.md): Deploy the cloud API to Render Free and Supabase Free for ₹0.
+- [Standalone Docker Node](docker/edge_node/README.md): Pre-packaged container to run the edge worker anywhere.
 
 ---
 
@@ -234,7 +273,7 @@ Connect desktop LLM agents (Claude Desktop, Cursor, Antigravity) to orchestrate 
       "command": "python",
       "args": ["-m", "yt_clipping.mcp.server"],
       "env": {
-        "PYTHONPATH": "c:/Users/cshar/Downloads/yt-clipping-intelligence/src"
+        "PYTHONPATH": "<path-to-repo>/src"
       }
     }
   }
@@ -319,6 +358,21 @@ python scripts/verify_spoken_mvp.py path/to/your_authorized_spoken_source.mp4
 The script exercises transcription, candidate selection, rendering, strict media
 QA, rights enforcement, and a dry-run publishing handoff without requiring an
 unlicensed third-party source.
+
+### OmniPost handoff from Studio
+
+Set `OMNIPOST_BASE_URL` and `OMNIPOST_API_KEY` on the clipping backend. The key
+must have OmniPost's `ingest` scope. Open **Publishing**, confirm that the gateway
+is ready, select a rendered clip, choose connected destinations, review the copy,
+and check the explicit approval box before sending. The backend verifies rights
+and media quality, then uploads the file to OmniPost `POST /api/v2/ingest` with a
+stable idempotency key. The receipt records the handoff; use OmniPost to follow
+the downstream publishing job. OmniPost's MCP server is available for agent
+operations, while binary media transfer uses its HTTP ingestion endpoint.
+For a separately hosted static frontend, set `NEXT_PUBLIC_CLIPPER_API_URL` to the
+public HTTPS URL of the clipping API at frontend build time. The API must allow
+that frontend origin through `CORS_ALLOWED_ORIGINS`. Local Next.js development
+can leave this unset and use its built-in API rewrite.
 
 ---
 

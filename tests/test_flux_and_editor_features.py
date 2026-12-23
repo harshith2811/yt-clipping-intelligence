@@ -4,6 +4,7 @@ Verifies FLUX image generation, fallback procedural cards, Ken Burns B-roll anim
 dialogue concept extraction, audio waveform energy profiles, and poster frame capture.
 """
 
+import hashlib
 import os
 import cv2
 import json
@@ -570,7 +571,7 @@ def test_pipeline_keeps_removed_flux_intervention_disabled(tmp_path):
         job_id="j1",
         candidate_id="c1",
         file_path=initial_clip_path,
-        file_hash="init_hash",
+        file_hash=hashlib.sha256(b"dummy initial clip media bytes").hexdigest(),
         duration_seconds=15.0,
         width=1080,
         height=1920,
@@ -676,6 +677,6 @@ def test_pipeline_keeps_removed_flux_intervention_disabled(tmp_path):
     mock_director.evaluate_candidate.assert_not_called()
     mock_broll.apply_explicit_overlay.assert_not_called()
     assert res_job.rendered_clip.file_path == initial_clip_path
-    assert res_job.rendered_clip.file_hash == "init_hash"
+    assert res_job.rendered_clip.file_hash == hashlib.sha256(b"dummy initial clip media bytes").hexdigest()
 
 

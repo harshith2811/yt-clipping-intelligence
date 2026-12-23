@@ -41,6 +41,8 @@ function formatSocialMetric(count?: number, fallbackLabel: string = ''): string 
 
 interface PhonePlayerProps {
   videoUrl?: string;
+  previewSignedUrl?: string;
+  egressUsagePercent?: number;
   posterUrl?: string;
   clipTitle?: string;
   duration?: number;
@@ -60,6 +62,8 @@ interface PhonePlayerProps {
 
 export function PhonePlayer({
   videoUrl,
+  previewSignedUrl,
+  egressUsagePercent = 0,
   posterUrl,
   clipTitle = '',
   duration = 0,
@@ -76,6 +80,13 @@ export function PhonePlayer({
   isRendered = false,
   className,
 }: PhonePlayerProps) {
+  const effectiveVideoUrl = previewSignedUrl || videoUrl;
+  const isEgressThrottled = egressUsagePercent >= 80;
+  const [bandwidthSavingMode, setBandwidthSavingMode] = React.useState<boolean>(isEgressThrottled);
+
+  React.useEffect(() => {
+    if (isEgressThrottled) setBandwidthSavingMode(true);
+  }, [isEgressThrottled]);
   const videoRef = React.useRef<HTMLVideoElement>(null);
   const bgVideoRef = React.useRef<HTMLVideoElement>(null);
   const progressBarRef = React.useRef<HTMLDivElement>(null);
@@ -479,7 +490,24 @@ export function PhonePlayer({
 
         {/* Video Canvas Container */}
         <div className="relative w-full h-full rounded-[40px] overflow-hidden bg-black flex items-center justify-center">
-          {videoUrl ? (
+          {bandwidthSavingMode && posterUrl ? (
+            /* Interactive Transcript Fallback (Poster + Word-Timing Overlay when egress > 80%) */
+            <div
+              className="relative w-full h-full flex flex-col items-center justify-center overflow-hidden cursor-pointer select-none"
+              onClick={togglePlay}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={posterUrl}
+                alt={clipTitle || 'Preview Poster'}
+                className="absolute inset-0 w-full h-full object-cover filter brightness-75 scale-105"
+              />
+              <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 px-2 py-0.5 rounded-full bg-amber-500/90 text-slate-950 font-mono text-[9px] font-bold shadow-md">
+                Egress &gt; 80%: Interactive Transcript
+              </div>
+              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/40" />
+            </div>
+          ) : effectiveVideoUrl ? (
             activeLayout === 'blur_background' ? (
               <div
                 className="relative w-full h-full flex items-center justify-center overflow-hidden cursor-pointer"
@@ -488,7 +516,7 @@ export function PhonePlayer({
                 {/* Synchronized Flowing Blurred 9:16 Canvas Background */}
                 <video
                   ref={bgVideoRef}
-                  src={videoUrl}
+                  src={effectiveVideoUrl}
                   playsInline
                   preload="auto"
                   muted
@@ -498,7 +526,7 @@ export function PhonePlayer({
                 {/* Sharp Center Uncropped 16:9 Letterbox Video */}
                 <video
                   ref={videoRef}
-                  src={videoUrl}
+                  src={effectiveVideoUrl}
                   poster={posterUrl}
                   playsInline
                   preload="auto"
@@ -524,7 +552,7 @@ export function PhonePlayer({
             ) : (
               <video
                 ref={videoRef}
-                src={videoUrl}
+                src={effectiveVideoUrl}
                 poster={posterUrl}
                 playsInline
                 preload="auto"

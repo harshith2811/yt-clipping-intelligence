@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ytc-backends"
+version = "0.1.0"
+description = "Concrete Media and Publishing Backends for Local-First Hybrid Video Clipping Platform"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "AGPL-3.0-or-later"}
+dependencies = [
+    "ytc-protocol",
+    "ytc-edge",
+    "httpx>=0.27.0",
+]
+
+[project.optional-dependencies]
+media = [
+    "faster-whisper>=1.0.0",
+    "opencv-python-headless>=4.10.0,<5",
+]
+
+[project.entry-points."ytc_edge.backends"]
+ffmpeg = "ytc_backends.ffmpeg:FFmpegBackend"
+whisper = "ytc_backends.whisper:WhisperBackend"
+vision = "ytc_backends.vision:VisionBackend"
+captions = "ytc_backends.captions:CaptionsBackend"
+layouts = "ytc_backends.layouts:LayoutsBackend"
+publishing = "ytc_backends.publishing:SocialPublishBackend"
+bridge = "ytc_backends.bridge:BridgeBackend"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ytc_backends = ["vision/models/*"]

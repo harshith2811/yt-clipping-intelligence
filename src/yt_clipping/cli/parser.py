@@ -6,6 +6,7 @@ import argparse
 
 from .commands import (
     cmd_run,
+    cmd_clip,
     cmd_discovery,
     cmd_heatmap,
     cmd_trends,
@@ -330,7 +331,106 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="Enable broadcast hook pacing and anti-pop audio transitions (default true)",
     )
+    p_run.add_argument(
+        "--compute",
+        choices=["local", "remote"],
+        default=None,
+        help="Execution target compute provider (default: local or COMPUTE_PROVIDER env)",
+    )
+    p_run.add_argument(
+        "--inspect-plan",
+        action="store_true",
+        default=False,
+        help="Inspect JobPlan JSON specification without rendering",
+    )
     p_run.set_defaults(func=cmd_run)
+
+    # Clip command (Modular, Pluggable Compute & JobPlan Execution)
+    p_clip = subparsers.add_parser("clip", help="Run modular clipping pipeline with pluggable compute or dry-run inspection")
+    p_clip.add_argument("--video-id", required=True, help="Video ID to process")
+    p_clip.add_argument("--compute", choices=["local", "remote"], default=None, help="Execution target compute provider (default: local or COMPUTE_PROVIDER env)")
+    p_clip.add_argument("--dry-run", action="store_true", default=False, help="Generate JobPlan and output inspectable JSON without rendering")
+    p_clip.add_argument("--inspect-plan", action="store_true", default=False, help="Inspect JobPlan JSON specification without rendering")
+    p_clip.add_argument("--publish", action="store_true", default=False, help="Deliver the rendered clip for real (default: simulate the handoff)")
+    p_clip.add_argument("--max-clips", type=int, default=1, help="Number of viral clips to extract and render (default: 1)")
+    p_clip.add_argument("--min-duration", type=float, default=15.0, help="Minimum highlight clip duration in seconds (default: 15.0)")
+    p_clip.add_argument("--max-duration", type=float, default=60.0, help="Maximum highlight clip duration in seconds (default: 60.0)")
+    p_clip.add_argument("--layout", default="blur_background", choices=["blur_background", "crop_center", "split_screen", "active_speaker"], help="Visual layout profile")
+    p_clip.add_argument("--subtitle-preset", default="hormozi", choices=["hormozi", "beast_bounce", "neon_cyber", "karaoke_gold", "bold_social", "karaoke", "clean_editorial", "classic"], help="Subtitle animation and aesthetic styling preset")
+    p_clip.add_argument("--threshold", type=float, default=65.0, help="Score threshold for auto-approval")
+    p_clip.add_argument("--gpu", action="store_true", help="Enable NVIDIA NVENC GPU hardware acceleration")
+    p_clip.add_argument("--vcodec", default="libx264", choices=["libx264", "h264_nvenc", "hevc_nvenc"], help="Video encoder codec")
+    p_clip.add_argument("--output-dir", default="data/rendered_clips", help="Directory for rendered clips")
+    p_clip.add_argument(
+        "--enable-deadair-pruning",
+        action="store_true",
+        default=False,
+        help="Enable DeadAirPruner micro-cuts during rendering (removes pauses >0.5s and filler words)",
+    )
+    p_clip.add_argument(
+        "--enable-broll",
+        action="store_true",
+        default=False,
+        help="Enable BRollOverlayEngine stock video overlays during rendering",
+    )
+    p_clip.add_argument(
+        "--broll-assets-dir",
+        default=None,
+        help="Directory containing stock B-roll video assets (default: assets/broll)",
+    )
+    p_clip.add_argument(
+        "--enable-cta",
+        action="store_true",
+        default=False,
+        help="Enable animated lower-third Call-to-Action overlay",
+    )
+    p_clip.add_argument(
+        "--cta-text",
+        default="Subscribe to this channel for more",
+        help="Call-to-Action display text",
+    )
+    p_clip.add_argument(
+        "--cta-timing",
+        choices=["end", "intro", "persistent"],
+        default="end",
+        help="Call-to-Action display timing window",
+    )
+    p_clip.add_argument(
+        "--cta-style",
+        choices=["modern_pill", "neon_banner", "minimal"],
+        default="modern_pill",
+        help="Call-to-Action visual style preset",
+    )
+    p_clip.add_argument(
+        "--cta-margin-bottom",
+        type=int,
+        default=440,
+        help="Safe-zone bottom margin in px for CTA overlay placement (default: 440)",
+    )
+    p_clip.add_argument(
+        "--enable-outro-card",
+        action="store_true",
+        default=False,
+        help="Enable dedicated animated outro frame with subscribe sequence and bell chime sound",
+    )
+    p_clip.add_argument(
+        "--outro-duration",
+        type=float,
+        default=2.5,
+        help="Duration of the dedicated outro card in seconds (default: 2.5)",
+    )
+    p_clip.add_argument(
+        "--outro-channel-name",
+        default=None,
+        help="Channel or brand name to display on the outro card",
+    )
+    p_clip.add_argument(
+        "--enable-polish",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Enable broadcast hook pacing and anti-pop audio transitions (default true)",
+    )
+    p_clip.set_defaults(func=cmd_clip)
 
     # TTS command
     p_tts = subparsers.add_parser("tts", help="Synthesize AI voiceover speech from text")

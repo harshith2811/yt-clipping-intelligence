@@ -237,7 +237,7 @@ Content-Type: application/json
 ## 4. Python Drop-In Pipeline Implementation
 
 The `yt-clipping-intelligence` project already includes the production-grade publisher adapter at:
-[`src/yt_clipping/publisher/omnipost.py`](file:///C:/Users/cshar/Downloads/yt-clipping-intelligence/src/yt_clipping/publisher/omnipost.py).
+[`src/yt_clipping/publisher/omnipost.py`](../src/yt_clipping/publisher/omnipost.py).
 
 ### How to use it in automated clipping loops:
 

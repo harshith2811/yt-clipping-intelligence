@@ -8,6 +8,8 @@ export type NavigationTab =
   | 'publishing'
   | 'discovery'
   | 'pipeline'
+  | 'devices'
+  | 'jobs'
   | 'settings';
 
 interface UiState {

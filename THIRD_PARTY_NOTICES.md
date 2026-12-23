@@ -114,3 +114,18 @@ copies or substantial portions of the Software.
 - **Copyright:** (c) Karl Kroening
 - **License:** Apache License 2.0
 - **Adopted Patterns:** Functional filtergraph composition idioms for video cropping and scaling.
+
+---
+
+### 9. SupoClip
+- **Project URL:** Internal upstream reference (`supoclip_repo`)
+- **Copyright:** (c) SupoClip Contributors
+- **License:** GNU Affero General Public License v3.0 (AGPL-3.0)
+- **Adopted Patterns:** YuNet OpenCV DNN face detection, smart 9:16 reframe crop window trajectory calculations, dynamic karaoke ASS subtitle generation with 6% safe margins, interview split-screen filtergraphs, and Meta/YouTube social uploader chunking patterns.
+
+---
+
+### 10. YuNet face detection model (OpenCV Zoo)
+- **Project URL:** https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
+- **License:** MIT License (full text: `packages/ytc_backends/src/ytc_backends/vision/models/LICENSE-yunet`)
+- **Shipped File:** `face_detection_yunet_2023mar.onnx`, unmodified, inside the `ytc_backends` wheel.

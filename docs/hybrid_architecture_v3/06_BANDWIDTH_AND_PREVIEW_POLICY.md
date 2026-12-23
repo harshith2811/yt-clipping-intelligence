@@ -1,39 +1,63 @@
-# 06 — Bandwidth Accounting, Network Governor & Preview Policy
+# 06 — Bandwidth Accounting, Network Governor & Preview Policy (V3.1 Hardened)
 
 ## 1. The Zero-Cloud-Relay Network Strategy
 
 A primary failure mode of naive cloud clipping platforms is routing multi-gigabyte raw video files through cloud API servers, leading to **gigantic bandwidth egress bills** and memory exhaustion.
 
-Architecture V3 establishes a strict **Zero-Cloud-Relay Policy**:
+Architecture V3.1 establishes a strict **Zero-Cloud-Relay Policy**:
 - **Raw Video Bytes:** Streamed directly from authorized sources to the local edge workstation. Never touch Render or Supabase.
 - **Rendered High-Bitrate Media:** Uploaded directly from the workstation's residential connection to social platforms. Never passes through Render.
 - **Cloud Control Plane Traffic:** Restricted to lightweight JSON metadata (KB scale, not GB scale).
 
+---
+
+## 2. Remote Preview Policy: Crisp 720p Micro-Proxies (<1.5 MB)
+
+Previous architectures produced blurry 360p video that looked pixelated on modern smartphone screens. Architecture V3.1 upgrades the preview pipeline to **720p Micro-Proxies**:
+
+### 2.1 The 720p Micro-Proxy Specification
+- **Resolution:** 720×1280 (True 9:16 HD).
+- **Framerate:** 24 fps (cinematic cadence).
+- **Video Bitrate:** 260 kbps (H.264 CRF 25 with `preset=fast`, `-movflags +faststart`).
+- **Audio Bitrate:** 48 kbps AAC stereo.
+- **Resulting File Size:** **~1.5 MB for a 45-second clip**!
+
+```bash
+ffmpeg -y -i output_1080p.mp4 \
+  -vf "scale=720:1280" \
+  -c:v libx264 -preset fast -crf 25 -pix_fmt yuv420p \
+  -c:a aac -b:a 48k \
+  -movflags +faststart \
+  preview_720p.mp4
 ```
-[Authorized Source] ──────────── Raw Media Bytes ───────────► [Edge Workstation]
-                                                                     │
-                                                                     ├─ Direct Upload
-                                                                     ▼
-[Cloud Control Plane] ◄───── Metadata Only (KB) ────► [YouTube / IG / FB]
-```
+
+### 2.2 The Zero-Bandwidth Interactive Transcript Fallback
+If the workspace approaches 80% of its Supabase monthly egress allowance (4 GB out of 5 GB):
+1. The web studio automatically engages **Interactive Transcript Mode**.
+2. Instead of streaming video, the browser downloads:
+   - A crisp **30 KB WebP poster image** of the clip's hook frame.
+   - The word-level subtitle timestamp JSON (~4 KB).
+3. The Next.js Studio animates the dynamic subtitles, word-by-word, directly on top of the poster image, synchronized to the audio track.
+4. Reviewers verify hook alignment, spelling, and pacing with **zero video streaming bandwidth**.
 
 ---
 
-## 2. Traffic Routing Matrix
+## 3. Automated 24-Hour Cloud Storage Pruning
 
-| Communication Path | Protocol & Payload | Media Bytes Involved? | Provider Usage Boundary |
-|---|---|---|---|
-| **Browser -> Render Static** | HTTPS GET (HTML/JS/CSS) | No (Assets only) | Render outbound bandwidth (<250 KB first load) |
-| **Browser <-> Render API** | HTTPS JSON (REST endpoints) | No | Render request/response bandwidth (<5 KB/call) |
-| **Edge <-> Render API** | HTTPS POST `/worker/sync` | No | Render bandwidth (~3 KB response/sync) |
-| **Source -> Edge Worker** | HTTPS GET (Audio/Video chunks) | **Yes (Direct)** | User's home ISP download |
-| **Edge -> Supabase Storage** | HTTPS PUT (360p Preview Video) | **Optional (<3 MB)** | Supabase storage capacity (1 GB free) |
-| **Supabase -> Browser** | HTTPS GET (Signed playback URL) | **Optional (<3 MB)** | Supabase egress (5 GB/month free) |
-| **Edge -> Social Platforms** | HTTPS POST/PUT (Resumable upload) | **Yes (Direct)** | User's home ISP upload; Zero cloud bandwidth |
+To keep Supabase Storage permanently within its 1 GB free allocation:
+1. Every preview proxy is uploaded with metadata: `uploaded_at: ISO8601`.
+2. A lightweight background pruner runs every 6 hours (via edge sync or Supabase pg_cron):
+   ```sql
+   DELETE FROM storage.objects 
+   WHERE bucket_id = 'previews' 
+     AND created_at < now() - interval '24 hours';
+   ```
+3. Even during peak output (e.g. 30 preview clips generated in a day), the total storage consumed is only:
+   $$30 \text{ clips} \times 1.5\text{ MB} = 45\text{ MB} \quad (\text{only 4.5\% of the 1 GB free limit!})$$
 
 ---
 
-## 3. The Worked Monthly Bandwidth Budget (100 Source Videos)
+## 4. The Worked Monthly Bandwidth Budget (100 Source Videos)
 
 To prove that the platform operates permanently within free-tier limits, consider an intense production workload:
 - **100 long-form source videos** processed per month.
@@ -45,8 +69,8 @@ To prove that the platform operates permanently within free-tier limits, conside
 pie title Monthly Edge Internet Consumption (100 Videos)
     "Publishing Uploads (3 Platforms)" : 15.84
     "Selected Video Downloads" : 3.375
-    "Remote 360p Previews" : 0.756
-    "Audio Track Downloads" : 0.48
+    "Remote 720p Previews" : 0.450
+    "Audio Track Downloads" : 0.480
     "Cloud Sync Metadata" : 0.072
 ```
 
@@ -54,20 +78,18 @@ pie title Monthly Edge Internet Consumption (100 Videos)
 
 | Operation Flow | Data Size Per Video | Monthly Total (100 Sources) | Free-Tier Capacity | Margin of Safety |
 |---|---|---|---|---|
-| **Audio-First Downloads** | 4.8 MB (mono audio) | **0.48 GB** (Edge Download) | Unlimited (Home ISP) | Safe |
-| **Selected Video Downloads** | 33.75 MB (3 x 45s chunks) | **3.375 GB** (Edge Download) | Unlimited (Home ISP) | Safe |
+| **Audio-First Downloads** | 4.8 MB (mono audio) | **0.48 GB** (Edge Download) | Unlimited (Home ISP) | 100% Safe |
+| **Selected Video Downloads** | 33.75 MB (3 x 45s chunks) | **3.375 GB** (Edge Download) | Unlimited (Home ISP) | 100% Safe |
 | *Full Source Fallback (if range fails)* | *150 MB (10-min video)* | *15.0 GB (Edge Download)* | *Unlimited (Home ISP)* | *Manageable* |
-| **Master Renders (Local SSD)** | 52.8 MB (3 x 1080p clips) | **5.28 GB** (Local Disk) | Local NVMe SSD | Safe |
-| **Social Uploads (3 Platforms)** | 158.4 MB (3 clips x 3 platforms)| **15.84 GB** (Edge Upload) | Unlimited (Home ISP) | Safe |
-| **Optional 360p Cloud Previews** | 7.56 MB (3 x 2.5 MB proxy) | **0.756 GB** (Supabase Storage)| 1.0 GB Free Storage | 24% Headroom |
-| **Remote Preview Streaming** | 15.12 MB (2 plays / clip) | **1.512 GB** (Supabase Egress) | 5.0 GB Free Egress | 70% Headroom |
-| **Render API Control Sync** | ~720 KB (daily syncs) | **0.072 GB** (Render Bandwidth) | 5.0 GB Free Bandwidth| 98.5% Headroom |
+| **Master Renders (Local SSD)** | 52.8 MB (3 x 1080p clips) | **5.28 GB** (Local Disk) | Local NVMe SSD | 100% Safe |
+| **Social Uploads (3 Platforms)** | 158.4 MB (3 clips x 3 platforms)| **15.84 GB** (Edge Upload) | Unlimited (Home ISP) | 100% Safe |
+| **Optional 720p Cloud Previews** | 4.5 MB (3 x 1.5 MB proxy) | **0.45 GB** (Supabase Storage)| 1.0 GB Free Storage | **55% Headroom** |
+| **Remote Preview Streaming** | 9.0 MB (2 plays / clip) | **0.90 GB** (Supabase Egress) | 5.0 GB Free Egress | **82% Headroom** |
+| **Render API Control Sync** | ~720 KB (daily syncs) | **0.072 GB** (Render Bandwidth) | 5.0 GB Free Bandwidth| **98.5% Headroom** |
 
 ---
 
-## 4. The Network Governor & Token-Bucket Byte Pacing
-
-To prevent pipeline downloads and uploads from saturating the user's home network, the edge engine includes an embedded **Network Governor**:
+## 5. The Network Governor & Token-Bucket Byte Pacing
 
 ```python
 class NetworkGovernor:
@@ -81,35 +103,8 @@ class NetworkGovernor:
         self.active_streams = 0
 ```
 
-### Bandwidth Profiles
-
 | Governor Profile | Max Bulk Download | Max Bulk Upload | Target Environment |
 |---|---|---|---|
 | **Metered / Eco** | 128 KiB/s (~1.0 Mbps) | 64 KiB/s (~0.5 Mbps) | Mobile hotspots, capped 4G/5G connections |
 | **Balanced (Default)** | 512 KiB/s (~4.2 Mbps) | 256 KiB/s (~2.1 Mbps) | Standard residential broadband (50–100 Mbps) |
 | **Unrestricted** | Host Max | Host Max | Dedicated studio fiber connections (100+ Mbps) |
-
----
-
-## 5. Remote Preview Policy: Metadata-First Architecture
-
-### 5.1 The Principle: Review Content, Not Just Pixels
-In 90% of editorial review sessions, reviewers only need to check:
-1. Did the hook pick the right quote?
-2. Are the generated titles and captions punchy and accurate?
-3. Does the detected face stay framed properly?
-
-Architecture V3 defaults to a **Metadata-First Review Mode**:
-- The web studio immediately renders the candidate transcript, word-level subtitle timings, scoring rationale, and a **high-resolution WebP poster image (30 KB)**.
-- Reviewers can scrub word-by-word through the transcript on their phones without downloading a single video byte!
-
-### 5.2 On-Demand 360p Preview Proxies
-When full-motion video review is explicitly requested:
-1. The edge worker renders an ultra-efficient 360p proxy:
-   - **Resolution:** 360×640 (9:16 vertical).
-   - **Framerate:** 24 fps.
-   - **Bitrate:** 400 kbps H.264 video + 48 kbps AAC audio.
-   - **File Size:** **~2.5 MB** for a 45-second Short.
-2. The proxy is uploaded directly to a private Supabase Storage bucket via a temporary signed URL.
-3. The cloud API issues a short-lived (15-minute) signed playback URL to the reviewer's phone player.
-4. **Automated Lifecycle Expiration:** An automated cron prunes preview objects older than 72 hours, guaranteeing cloud storage never exceeds free tier limits.

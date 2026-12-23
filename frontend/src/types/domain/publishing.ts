@@ -90,12 +90,15 @@ export interface PublishReceipt {
 }
 
 export interface PublishReceiptResponse {
+  success: boolean;
   receipt_id: string;
-  clip_id: string;
-  status: 'QUEUED' | 'PUBLISHED' | 'FAILED' | 'OUTCOME_UNKNOWN';
+  clip_id?: string;
+  status: string;
   target: string;
-  platforms: string[];
-  created_at: string;
+  platforms?: string[];
+  created_at?: string;
+  timestamp?: string;
+  response?: Record<string, unknown>;
   published_at?: string;
   external_urls?: Record<string, string>;
   error?: string;

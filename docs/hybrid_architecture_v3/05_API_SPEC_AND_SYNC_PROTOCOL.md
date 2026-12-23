@@ -1,4 +1,4 @@
-# 05 — API Specification & Worker Sync Protocol
+# 05 — API Specification & Dual-Channel Sync Protocol (V3.1 Hardened)
 
 ## 1. REST API Interface Conventions
 
@@ -9,52 +9,135 @@ The Cloud Control Plane exposes versioned, strictly typed REST endpoints over HT
   - **Browser Users:** Short-lived Supabase Access JWT passed via `Authorization: Bearer <jwt>` or HTTP-only session cookie.
   - **Edge Workers:** 256-bit cryptographically random device bearer token passed via `X-Worker-Token` header, validated using constant-time `hmac.compare_digest`.
 - **Payload Limits:** Strict 64 KiB request default; 256 KiB sync batch limit; zero multi-part file uploads accepted on the Render API.
-- **Idempotency:** All mutating requests from browsers accept an `Idempotency-Key` header with server-side body-hash deduplication.
 
 ---
 
-## 2. Browser & Studio API Endpoints
+## 2. Dual-Channel Edge Sync Architecture
 
-| Method & Route | Access Level | Description |
-|---|---|---|
-| `GET /me` | Authenticated User | Retrieves user profile, active workspace, role, and current quota consumption. |
-| `GET /devices` | Workspace Member | Lists paired edge workstations, online status, `last_seen`, and GPU capabilities. |
-| `POST /devices/pair/approve` | Workspace Admin | Approves a 6-digit edge pairing code, binding the physical workstation to the workspace. |
-| `POST /devices/{id}/revoke` | Workspace Admin | Instantly revokes a workstation's credentials, terminating all lease claims. |
-| `POST /projects` | Editor / Admin | Creates a new clipping project with rights attestation and target video source. |
-| `POST /projects/{id}/jobs` | Editor / Admin | Queues an `ANALYZE` or `RENDER` job with resource profile limits. |
-| `GET /projects/{id}` | Viewer / Member | Retrieves candidate highlights, transcript snippets, and project status. |
-| `POST /revisions/{id}/previews` | Member | Requests creation of an on-demand 360p preview video (<3 MB). |
-| `GET /previews/{id}/url` | Member | Generates an expiring (15-minute) signed playback URL from Supabase Storage. |
-| `POST /revisions/{id}/approvals` | Reviewer / Admin | **Human Release Gate:** Binds immutable approval to exact `artifact_sha256` and destinations. |
-| `POST /approvals/{id}/publish` | Publisher / Admin | Queues dispatch intents for approved clips to YouTube, Instagram, or Facebook. |
-
----
-
-## 3. The Master Edge Sync Protocol (`POST /worker/sync`)
-
-The cornerstone of the outbound-only hybrid architecture is the **Unified Sync Call**. Rather than making multiple scattered API calls, the edge worker combines heartbeat, event acknowledgments, lease renewals, and command fetching into a **single transactional HTTP POST request**.
+Architecture V3.1 introduces a **Dual-Channel Sync Model**:
+1. **Fast-Path Channel (Supabase Realtime WebSockets):** Pushes new job notifications to the edge in **<500ms**, eliminating blind polling delays.
+2. **Durable-Path Channel (`POST /api/v1/worker/sync`):** Handles lease renewals, outbox acknowledgments, and acts as an automatic fallback when WebSockets disconnect.
 
 ```mermaid
 sequenceDiagram
     autonumber
+    actor Creator as Mobile Studio (Phone)
+    participant Cloud as Cloud API / Supabase
+    participant RT as Supabase Realtime WSS
     participant Worker as Edge Workstation
-    participant API as Render API Facade
-    participant DB as Supabase PostgreSQL
 
-    Worker->>API: POST /api/v1/worker/sync (Heartbeat + Outbox + Leases)
-    API->>DB: Begin Atomic Transaction
-    API->>DB: Acknowledge & Deduplicate Events
-    API->>DB: Renew Active Leases (Fencing Token Check)
-    API->>DB: Check Device Slots & Atomically Claim Next Command
-    API->>DB: Commit Transaction
-    API-->>Worker: 200 OK (Acked Events + Renewed Leases + Next Command)
-    Worker->>Worker: Commit Acks to SQLite & Execute Command
+    Creator->>Cloud: POST /projects/{id}/jobs (Creates RENDER Job)
+    Cloud->>RT: Postgres INSERT event triggers CDC
+    RT-->>Worker: WSS Push: { event: "NEW_JOB", job_id: "job_123" }
+    Note over Worker: Instant Pickup (<500ms latency)
+    
+    Worker->>Cloud: POST /worker/sync (Claims job & sets 120s lease)
+    Cloud-->>Worker: 200 OK (Job payload & fence=1)
+    
+    loop Every 30s during Render
+        Worker->>Cloud: POST /worker/sync (Heartbeat + 120s Lease Extension)
+        Cloud-->>Worker: 200 OK (Lease renewed)
+    end
 ```
 
-### 3.1 Worker Sync Request Payload
-Sent by the edge worker on every sync loop:
+---
 
+## 3. Realtime Push Implementation (Python Edge Worker)
+
+The edge worker subscribes to the Supabase Realtime channel at startup:
+
+```python
+from supabase import create_client, Client
+import logging
+
+logger = logging.getLogger("yt_clipping.realtime")
+
+class RealtimeJobDispatcher:
+    def __init__(self, supabase_url: str, supabase_key: str, device_id: str):
+        self.supabase: Client = create_client(supabase_url, supabase_key)
+        self.device_id = device_id
+
+    def start_listener(self, on_job_callback):
+        """Listens for instant Postgres INSERT events on the jobs table."""
+        def handle_insert(payload):
+            new_record = payload.get("new", {})
+            target_device = new_record.get("device_id")
+            if target_device in (self.device_id, None) and new_record.get("state") == "QUEUED":
+                logger.info(f"[⚡] Instant Realtime Job Push Received: {new_record.get('id')}")
+                on_job_callback(new_record.get("id"))
+
+        channel = self.supabase.channel("job-dispatcher")
+        channel.on(
+            "postgres_changes",
+            event="INSERT",
+            schema="private",
+            table="jobs",
+            callback=handle_insert
+        )
+        channel.subscribe()
+        logger.info("[+] Subscribed to Supabase Realtime WSS channel.")
+```
+
+---
+
+## 4. Mobile Offline Notification Bridge (Telegram / Discord)
+
+If a user queues a job from mobile while their home workstation is turned off:
+1. When a job is enqueued, the Cloud API checks `devices.last_seen`.
+2. If `last_seen > 5 minutes ago`, the cloud API dispatches an instant webhook to the user's **Telegram** or **Discord** channel:
+   > ⚠️ **Workstation Offline:** Job `job-podcast-highlights` was queued, but your home PC (`DESKTOP-GTX1650`) has been offline for 12 minutes. Power it on to begin rendering.
+3. The job remains safely buffered in PostgreSQL until the workstation turns on.
+
+---
+
+## 6. Device Pairing & Zero-State Onboarding Endpoints
+
+### 6.1 Start Pairing Session (`POST /devices/pair/start`)
+Invoked by user in the Cloud Web Studio when clicking **"+ Connect New Compute Node"**:
+- **Access:** Authenticated Workspace Member
+- **Response:**
+  ```json
+  {
+    "pairing_code": "CLIP-8492",
+    "expires_at": "2026-11-23T11:05:00Z",
+    "bootstrap_url": "https://api.yourstudio.com/join/CLIP-8492",
+    "powershell_command": "irm https://api.yourstudio.com/join/CLIP-8492 | iex"
+  }
+  ```
+
+### 6.2 Complete Pairing Handshake (`POST /worker/pair/finish`)
+Invoked by the newly installed laptop's PowerShell script:
+- **Access:** Public (gated by single-use `pairing_code`)
+- **Request:**
+  ```json
+  {
+    "pairing_code": "CLIP-8492",
+    "public_key": "MCowBQYDK2VwAyEA...",
+    "hostname": "LAPTOP-NEW-COMPUTE",
+    "hardware_profile": {
+      "os": "Windows 11",
+      "cpu": "Intel Core i5-12500H",
+      "ram_gb": 16.0,
+      "gpu_name": "NVIDIA GeForce RTX 3050 Ti Laptop GPU",
+      "vram_mb": 4096,
+      "encoder_supported": "h264_nvenc"
+    }
+  }
+  ```
+- **Response:**
+  ```json
+  {
+    "device_id": "dev_98fa-109b-43ac",
+    "encrypted_device_token": "a98dfb012c...",
+    "assigned_profile": "balanced",
+    "sync_endpoint": "https://api.yourstudio.com/api/v1/worker/sync",
+    "realtime_endpoint": "wss://yourproject.supabase.co/realtime/v1/websocket"
+  }
+  ```
+The client stores the decrypted device token in Windows Credential Manager and begins its sync loops.
+
+
+Request payload:
 ```json
 {
   "protocol_version": 1,
@@ -67,7 +150,7 @@ Sent by the edge worker on every sync loop:
     "free_disk_gb": 48.5
   },
   "heartbeat": {
-    "worker_version": "3.0.0",
+    "worker_version": "3.1.0",
     "uptime_seconds": 18420,
     "active_job_id": "job_98fa7c12"
   },
@@ -92,9 +175,7 @@ Sent by the edge worker on every sync loop:
 }
 ```
 
-### 3.2 Server Sync Response Payload
-Returned by the Render API coordinator:
-
+Response payload:
 ```json
 {
   "server_time": "2026-11-20T08:00:00Z",
@@ -110,64 +191,8 @@ Returned by the Render API coordinator:
       "expires_at": "2026-11-20T08:02:00Z"
     }
   ],
-  "commands": [
-    {
-      "command_id": "cmd_b1287c91",
-      "type": "RENDER",
-      "job_id": "job_a109fe23",
-      "fence": 1,
-      "expires_at": "2026-11-20T08:02:00Z",
-      "payload": {
-        "video_id": "dQw4w9WgXcQ",
-        "clip_id": "dQw4w9WgXcQ_c1",
-        "start_seconds": 212.5,
-        "end_seconds": 257.0,
-        "render_profile": {
-          "layout_mode": "blur_background",
-          "subtitle_preset": "hormozi",
-          "fast_blur": true
-        }
-      }
-    }
-  ],
+  "commands": [],
   "next_sync_seconds": 30,
-  "policy_version": 3
+  "policy_version": 4
 }
 ```
-
----
-
-## 4. Adaptive Polling Dynamics: Preserving the Free Tier
-
-To guarantee that the Render free web service sleeps when idle and stays within the 750 free monthly instance-hour allowance, the worker adapts its polling frequency dynamically:
-
-```mermaid
-flowchart TD
-    A[Check Edge State] --> B{Active Job Leased?}
-    B -- Yes --> C[Active Burst Mode: Poll Every 30s]
-    B -- No --> D{Dashboard Activity in Last 5 Min?}
-    D -- Yes --> E[Semi-Active Mode: Poll Every 15-30s]
-    D -- No --> F[Deep Standby Mode: Poll Every 180s ± 20% Jitter]
-    
-    C --> G[Sleep Jittered Interval]
-    E --> G
-    F --> G
-```
-
-| Operating State | Polling Cadence | Purpose & Behavior |
-|---|---|---|
-| **Deep Standby (Queue Empty)** | **180 seconds** (120–240s with ±20% jitter) | Allows Render web service to sleep. Minimizes bandwidth to <3 MB/day. |
-| **Active Burst (Job Running)** | **30 seconds** (fixed) | Streams stage progress, heartbeat, and renews 120s database lease. |
-| **Interactive Studio (User Active)** | **15 seconds** (for 5 minutes) | Detected when user navigates web studio; provides snappier job pickup. |
-| **Network Backoff (Error / Offline)** | **Exponential: 2s, 4s, 8s ... up to 300s** | Prevents hammering API during cloud outages or Render cold starts. |
-
----
-
-## 5. Cold Start & Wakeup Handling
-
-When Render puts the free API web service to sleep, the next incoming HTTP request triggers a container cold start:
-- **Cold Wakeup Latency:** 30 to 50 seconds.
-- **Worker HTTP Timeouts:**
-  - `Connect Timeout:` **10.0 seconds** (detects dead network).
-  - `Read Timeout:` **75.0 seconds** (allows sleeping Render instance to finish booting without aborting).
-- **Graceful Retries:** The worker treats 502 Bad Gateway and 503 Service Unavailable responses during cold wake-up as transient, backing off smoothly rather than crashing.

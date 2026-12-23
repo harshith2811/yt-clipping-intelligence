@@ -1,4 +1,4 @@
-# 07 — Social Publishing Adapters & Residential Dispatch Engine
+# 07 — Social Publishing Adapters & Residential Dispatch Engine (V3.1 Hardened)
 
 ## 1. The Residential IP Publishing Advantage
 
@@ -11,7 +11,31 @@ By executing social uploads **directly from the user's home workstation**:
 
 ---
 
-## 2. Platform Adapter Specifications
+## 2. Hardened Encrypted Token Vault (`social_tokens.vault`)
+
+### 2.1 The Hard Drive Failure Dilemma
+In Architecture V3, social tokens were stored solely in the Windows Credential Manager. If the workstation's SSD crashed or Windows was reinstalled, all social account OAuth connections were lost, forcing manual re-authorization.
+
+### 2.2 The AES-256-GCM Solution (ADR-16)
+Architecture V3.1 introduces a portable, encrypted token vault:
+1. When an account is connected, the token payload is encrypted using **AES-256-GCM** derived from a user master passphrase via PBKDF2 (100,000 iterations).
+2. The encrypted blob is exported to `data/vaults/social_tokens.vault`:
+   ```json
+   {
+     "vault_version": 1,
+     "kdf": "PBKDF2-HMAC-SHA256",
+     "salt": "d98fa109...",
+     "nonce": "71b0c9...",
+     "ciphertext": "a98df0b2...",
+     "tag": "e18f20..."
+   }
+   ```
+3. This single file can be safely synchronized to the user's **Google Drive, OneDrive, or Dropbox**.
+4. **Instant Disaster Recovery:** On a newly formatted PC, entering the passphrase restores all YouTube, Instagram, and Facebook publishing tokens in 5 seconds without touching any cloud database.
+
+---
+
+## 3. Platform Adapter Specifications
 
 ```mermaid
 flowchart TD
@@ -30,15 +54,15 @@ flowchart TD
     TH --> Rec
 ```
 
-### 2.1 YouTube Data API v3 Adapter
+### 3.1 YouTube Data API v3 Adapter
 - **Endpoint:** `POST https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status`
 - **Protocol:** Google Resumable Upload protocol.
 - **Chunk Size:** 1 MiB aligned byte chunks (must be multiples of 256 KiB).
 - **Shorts Auto-Detection:** Vertical 9:16 aspect ratio + duration $\le 60$ seconds is automatically categorized as a Short by YouTube.
 - **Default Privacy:** Posts default to `private` or `unlisted` for operator safety until explicitly approved for public launch.
-- **Authentication:** Desktop OAuth 2.0 with PKCE running locally on loopback.
+- **Local Quota Accounting:** Edge SQLite logs daily quota points (1,600 units per upload). Alerts user when approaching 80% of Google's 10,000 daily limit.
 
-### 2.2 Instagram Reels Adapter (Professional Accounts)
+### 3.2 Instagram Reels Adapter (Professional Accounts)
 - **Eligibility:** Business or Creator accounts connected to a Facebook Page.
 - **Flow:**
   1. `POST /{ig-user-id}/media` with `media_type=REELS` and `upload_type=resumable`. Returns an upload session URI.
@@ -46,30 +70,16 @@ flowchart TD
   3. Poll `GET /{container-id}?fields=status_code` until status reaches `FINISHED`.
   4. `POST /{ig-user-id}/media_publish` with `creation_id` to release the Reel publicly.
 
-### 2.3 Facebook Pages Adapter (Page Video Reels)
+### 3.3 Facebook Pages Adapter (Page Video Reels)
 - **Target:** Authorized Facebook Page (not personal timelines).
 - **3-Phase Flow:**
   1. **Phase 1 (Start):** `POST /{page-id}/video_reels` with `upload_phase=start`. Returns `video_id` and upload URL.
   2. **Phase 2 (Transfer):** Stream binary bytes to `rupload.facebook.com/video-upload/...`.
   3. **Phase 3 (Finish):** `POST /{page-id}/video_reels` with `upload_phase=finish`, setting title, description, and `video_state=PUBLISHED`.
 
-### 2.4 Threads Adapter (Optional & Staged)
-- Unlike YouTube or Meta Reels, the standard Threads API does **not** accept direct binary file streaming from a local machine; it requires a publicly accessible `video_url`.
-- **Staging Pipeline:** The edge worker uploads the approved master render to a private Supabase bucket and generates an expiring (1-hour) signed URL accessible by Meta's crawlers.
-- Meta fetches the video from Supabase, processes it, and publishes the thread container. Once published, the staging video is immediately purged from Supabase to preserve storage.
-
 ---
 
-## 3. Split OAuth Architecture: Desktop PKCE vs Hosted Broker
-
-| Platform | OAuth Flow Used | Why This Flow? | Token Storage Location |
-|---|---|---|---|
-| **YouTube** | **Native Desktop PKCE** (`127.0.0.1` Loopback) | Google allows local loopback redirects for installed desktop apps. Keeps client secrets off the internet. | Windows Credential Manager (`win32cred`) on workstation |
-| **Meta (IG/FB)** | **Hosted Web OAuth Broker** (Render Callback) | Meta requires exact HTTPS redirect URIs and confidential app secrets. Render acts as secure broker, then encrypts token directly to workstation's public key. | Windows Credential Manager (`win32cred`) on workstation |
-
----
-
-## 4. The Human Release Gate & Irreversible Action Guard
+## 4. The Human Release Gate & Zero Blind Retries
 
 ### 4.1 Strict Two-Stage Lifecycle
 ```
@@ -91,7 +101,7 @@ The most dangerous failure mode in automated social publishers is a **network ti
 - The platform may have successfully published the video, but the response packet was lost.
 - If the worker blindly retries, it posts an accidental **duplicate video**, annoying viewers and harming channel analytics.
 
-**The Architecture V3 Rule:**
+**The Architecture V3.1 Rule:**
 1. If an upload or publish request times out or disconnects after bytes were transferred, the job state enters `RECONCILE_REQUIRED`.
 2. The worker is **strictly forbidden** from re-uploading bytes.
 3. The worker must query the platform's status endpoint (e.g. `GET /{container-id}` or `videos.list(id)`) to check if the asset was processed.
@@ -101,11 +111,6 @@ The most dangerous failure mode in automated social publishers is a **network ti
 
 ## 5. Repository Quirk 3 Resolution: Standardizing OmniPost on Port 3300
 
-In the existing codebase:
-- `src/yt_clipping/publisher/omnipost.py:44` defaults to `http://localhost:3300`.
-- `frontend/next.config.mjs:9` was defaulting `OMNIPOST_URL` to `http://127.0.0.1:3000`.
-
-**The Standardization Fix:**
 All configurations, Next.js rewrites, and environment templates are standardized to **Port 3300**:
 ```javascript
 // frontend/next.config.mjs

@@ -15,6 +15,7 @@ from .parser import build_parser
 from .commands import (
     build_pipeline,
     cmd_run,
+    cmd_clip,
     cmd_discovery,
     cmd_heatmap,
     cmd_trends,
@@ -48,6 +49,7 @@ __all__ = [
     "build_parser",
     "build_pipeline",
     "cmd_run",
+    "cmd_clip",
     "cmd_discovery",
     "cmd_heatmap",
     "cmd_trends",

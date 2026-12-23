@@ -1,0 +1,10 @@
+# Allowlist build context for Dockerfile.cloud (BuildKit per-Dockerfile ignore file).
+*
+!cloud_api/
+!packages/
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+**/build
+**/dist
+cloud_api/**/*.md

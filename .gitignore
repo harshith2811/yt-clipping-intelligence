@@ -128,6 +128,7 @@ models/*.pb
 # --- Upstream Clones & Third-Party Research Repositories ---
 research/upstream/
 supoclip_repo/
+reference_repos/
 artifacts/
 
 # --- Environment Variables, API Keys & Secret Tokens ---
@@ -167,3 +168,7 @@ data/credentials/
 
 # Legacy Archives
 archive/
+
+# --- Local agent prompts (contain local paths) ---
+AGENT_HANDOFF_PROMPT.md
+MASTER_BUILD_PROMPT.md

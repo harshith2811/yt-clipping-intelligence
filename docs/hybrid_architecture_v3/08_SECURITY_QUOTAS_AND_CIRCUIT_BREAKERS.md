@@ -1,4 +1,4 @@
-# 08 — Security, Quotas & Circuit Breaker Architecture
+# 08 — Security, Quotas & Circuit Breaker Architecture (V3.1 Hardened)
 
 ## 1. Layered Defense-in-Depth Request Admission
 
@@ -39,8 +39,6 @@ To protect the lightweight Cloud Control Plane (512 MB RAM instance) from denial
 
 ## 3. Initial Application Policy Limits
 
-These application defaults prevent accidental quota exhaustion on external APIs and cloud services:
-
 | Operation Category | Limit | Enforcement Mechanism |
 |---|---|---|
 | **Unauthenticated API Calls** | 30 req / min / IP | In-memory token bucket with IP burst tolerance |
@@ -50,12 +48,26 @@ These application defaults prevent accidental quota exhaustion on external APIs 
 | **Worker Sync Polls** | 12 req / min / device (burst 5) | Verified `X-Worker-Token` bearer authentication |
 | **Video Discovery Searches** | 20 upstream calls / day / workspace | 30-minute PostgreSQL query caching |
 | **Gemini AI Refinements** | 10 calls / day / workspace | Opt-in; max 1 call / job; token capped |
-| **Remote 360p Previews** | 10 previews / day / workspace | Bounded to 3 previews / clip; max 4 MiB / object |
+| **Remote 720p Previews** | 10 previews / day / workspace | Bounded to 3 previews / clip; max 2.5 MiB / object |
 | **Social Publish Intents** | 10 posts / day / workspace | 1 active upload per account; idempotency key |
 
 ---
 
-## 4. Provider Circuit Breakers & Retry Policies
+## 4. Local YouTube Quota Protection
+
+To prevent hitting Google's 10,000 daily quota ceiling unexpectedly:
+1. Every YouTube API operation is tracked in local SQLite:
+   - `search.list`: 100 units
+   - `videos.list`: 1 unit
+   - `videos.insert` (Upload): 1,600 units
+2. When the daily total reaches **8,000 units (80%)**:
+   - The edge worker automatically pauses discovery searches.
+   - It reserves remaining quota strictly for approved publishing jobs.
+   - The user interface displays a clear warning: *"Daily YouTube API budget at 80%. Discovery paused until midnight UTC."*
+
+---
+
+## 5. Provider Circuit Breakers & Retry Policies
 
 When communicating with external APIs (YouTube, Meta, Gemini), client adapters wrap every request in a **Resilient Circuit Breaker**:
 
@@ -80,9 +92,9 @@ stateDiagram-v2
 
 ---
 
-## 5. Threat Model & Mitigation Matrix
+## 6. Threat Model & Mitigation Matrix
 
-| Security Threat | Attack Vector | Architecture V3 Mitigation |
+| Security Threat | Attack Vector | Architecture V3.1 Mitigation |
 |---|---|---|
 | **Cross-Tenant IDOR** | Malicious user queries another workspace's project ID | PostgreSQL Row-Level Security (RLS) + transaction-scoped `workspace_id` validation. |
 | **Social Credential Theft** | Attacker compromises cloud server and steals tokens | Social OAuth refresh tokens reside **exclusively** on the local workstation inside Windows Credential Manager. Zero tokens in the cloud. |
@@ -91,3 +103,10 @@ stateDiagram-v2
 | **Malicious Video Exploits** | Corrupted MP4 designed to exploit FFmpeg decoders | FFmpeg executes inside a sandboxed child process with hard memory limits, time deadlines, and disabled network access (`-nostdin`). |
 | **Prompt Injection** | Video title contains instructions to override LLM | Transcripts and titles are treated as inert string data in JSON structures. LLM outputs are schema-validated; cannot execute tools. |
 | **Replay / Stale Overwrite** | Disconnected worker attempts to overwrite newer edit | Monotonic fencing tokens (`fence`). Stale writes rejected with `409 LEASE_STALE`. |
+
+---
+
+## 7. Deep-Dive Security Reference
+For complete cryptographic algorithms, Row-Level Security SQL policies, constant-time verification logic, and the 10 Non-Negotiable Contract Invariants, see:
+👉 **[12_ZERO_LEAK_SECURITY_AND_TIGHT_CONTRACT_INVARIANTS.md](12_ZERO_LEAK_SECURITY_AND_TIGHT_CONTRACT_INVARIANTS.md)**
+
