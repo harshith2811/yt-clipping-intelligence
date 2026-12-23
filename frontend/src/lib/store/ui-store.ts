@@ -10,6 +10,7 @@ export type NavigationTab =
   | 'pipeline'
   | 'devices'
   | 'jobs'
+  | 'review'
   | 'settings';
 
 interface UiState {

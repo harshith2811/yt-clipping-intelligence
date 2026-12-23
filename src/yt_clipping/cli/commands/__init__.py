@@ -19,6 +19,7 @@ from .assets import (
 )
 from .podcast import cmd_podcast, cmd_mcp_server
 from .studio import cmd_studio
+from .compute_worker import cmd_compute_worker
 
 __all__ = [
     "build_pipeline",
@@ -50,4 +51,5 @@ __all__ = [
     "cmd_podcast",
     "cmd_mcp_server",
     "cmd_studio",
+    "cmd_compute_worker",
 ]

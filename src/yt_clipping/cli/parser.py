@@ -30,6 +30,7 @@ from .commands import (
     cmd_podcast,
     cmd_mcp_server,
     cmd_studio,
+    cmd_compute_worker,
 )
 
 
@@ -534,5 +535,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_studio.add_argument("--host", default="0.0.0.0", help="Host interface to bind (default: 0.0.0.0)")
     p_studio.add_argument("--port", type=int, default=8000, help="Port to listen on (default: 8000)")
     p_studio.set_defaults(func=cmd_studio)
+
+    # Render worker: the server that `clip --compute remote` talks to
+    p_cw = subparsers.add_parser(
+        "compute-worker",
+        help="Serve renders for `--compute remote` (needs COMPUTE_WORKER_KEY and shared storage)",
+    )
+    p_cw.add_argument("--host", default="127.0.0.1", help="Interface to bind (default: 127.0.0.1)")
+    p_cw.add_argument("--port", type=int, default=8765, help="Port to listen on (default: 8765)")
+    p_cw.add_argument("--root", action="append", default=[],
+                      help="Shared folder plans may read from and write to; repeat for several")
+    p_cw.set_defaults(func=cmd_compute_worker)
 
     return parser

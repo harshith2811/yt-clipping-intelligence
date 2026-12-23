@@ -80,7 +80,7 @@ class AssSubtitleBuilder:
         words format: [{'word': str, 'start': float, 'end': float}]
         """
         tmpl = get_template(template_name)
-        font = tmpl.get("font_family", "THEBOLDFONT")
+        font = tmpl.get("font_family", "Anton")
         font_size = int(tmpl.get("font_size", 32) * 2.2)  # scale for 1080x1920
         primary_color = hex_to_ass_color(tmpl.get("font_color", "#FFFFFF"))
         highlight_color = hex_to_ass_color(tmpl.get("highlight_color", "#FFE000"))
@@ -104,7 +104,7 @@ PlayResY: {video_height}
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Default,{font},{font_size},{highlight_color},{primary_color},{outline_color},&H00000000,-1,0,0,0,100,100,1,0,1,{outline_width},2,2,40,40,60,1
-Style: HookTitle,THEBOLDFONT,76,&H00FFFFFF,&H00FFE000,&H00000000,&H80000000,-1,0,0,0,100,100,2,0,1,6,3,8,60,60,180,1
+Style: HookTitle,Anton,76,&H00FFFFFF,&H00FFE000,&H00000000,&H80000000,-1,0,0,0,100,100,2,0,1,6,3,8,60,60,180,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

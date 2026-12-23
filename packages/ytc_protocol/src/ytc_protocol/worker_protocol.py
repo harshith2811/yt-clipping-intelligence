@@ -731,6 +731,12 @@ class ResolveIntentRequest(_Contract):
     provider_video_id: Optional[str] = Field(default=None, max_length=128)
 
 
+class CancelIntentRequest(_Contract):
+    """A reviewer rejects an intent before publishing starts."""
+
+    intent_id: UUID
+
+
 class ClipApprovalResponse(_Contract):
     intent_id: UUID
     clip_id: str

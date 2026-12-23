@@ -185,6 +185,81 @@ export interface PairStart {
   api_base_url: string;
 }
 
+export type PublishState =
+  | 'REVIEW_REQUIRED'
+  | 'APPROVED'
+  | 'PUBLISHING'
+  | 'PUBLISHED'
+  | 'RECONCILE_REQUIRED'
+  | 'FAILED'
+  | 'CANCELED';
+
+export interface RenderedArtifact {
+  sha256: string;
+  duration_s: number | null;
+  width: number | null;
+  height: number | null;
+  byte_size: number | null;
+}
+
+export interface PublishIntent {
+  intent_id: string;
+  workspace_id: string;
+  job_id: string | null;
+  clip_id: string;
+  platform: 'youtube' | 'instagram' | 'facebook';
+  destination_ref: string;
+  state: PublishState;
+  metadata: { title?: string; description?: string; caption?: string; tags?: string[]; privacy?: string };
+  /** Hash of exactly the metadata above; approval sends it back unchanged. */
+  metadata_hash: string;
+  artifacts: RenderedArtifact[];
+  approved_sha256: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  provider_video_id: string | null;
+  last_error: { code?: string; message?: string } | null;
+  has_preview: boolean;
+  can_edit: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PreviewMedia {
+  url: string;
+  width: number;
+  height: number;
+  duration_s: number | null;
+  sha256: string;
+}
+
+export interface ClipPreview {
+  expires_in: number;
+  video: PreviewMedia;
+  poster?: PreviewMedia;
+}
+
+export interface RenderedClip {
+  clip_id: string;
+  job_id: string;
+  finished_at: string | null;
+  sha256: string | null;
+  duration_s: number | null;
+  width: number | null;
+  height: number | null;
+  byte_size: number | null;
+  has_preview: boolean;
+  live_intents: { platform: PublishIntent['platform']; destination_ref: string; state: PublishState }[];
+}
+
+export interface NewIntent {
+  platform: PublishIntent['platform'];
+  destination_ref: string;
+  metadata: PublishIntent['metadata'];
+}
+
+const clipPath = (clipId: string) => `/api/v1/clips/${encodeURIComponent(clipId)}`;
+
 export const cloud = {
   workspaces: () => request<CloudWorkspace[]>('GET', '/api/v1/workspaces'),
   devices: () => request<CloudDevice[]>('GET', '/api/v1/devices'),
@@ -194,4 +269,29 @@ export const cloud = {
   cancelJob: (id: string) => request<{ status: string; state: CloudJobState }>('POST', `/api/v1/jobs/${id}/cancel`),
   createJob: (workspaceId: string, payload: unknown, priority = 5) =>
     request<{ job_id: string }>('POST', '/api/v1/jobs', { workspace_id: workspaceId, priority, payload }),
+  clips: (workspaceId: string) =>
+    request<RenderedClip[]>('GET', `/api/v1/clips?workspace_id=${encodeURIComponent(workspaceId)}`),
+  createIntent: (workspaceId: string, clipId: string, intent: NewIntent) =>
+    request<{ intent_id: string; metadata_hash: string }>('POST', `${clipPath(clipId)}/intents`, {
+      workspace_id: workspaceId,
+      ...intent,
+    }),
+  intents: (workspaceId: string) =>
+    request<PublishIntent[]>('GET', `/api/v1/clips/intents?workspace_id=${encodeURIComponent(workspaceId)}`),
+  clipPreview: (workspaceId: string, clipId: string) =>
+    request<ClipPreview>('GET', `${clipPath(clipId)}/preview?workspace_id=${encodeURIComponent(workspaceId)}`),
+  approveIntent: (intent: PublishIntent, artifactSha256: string) =>
+    request<{ approved: boolean }>('POST', `${clipPath(intent.clip_id)}/approve`, {
+      intent_id: intent.intent_id,
+      artifact_sha256: artifactSha256,
+      metadata_hash: intent.metadata_hash,
+    }),
+  cancelIntent: (intent: PublishIntent) =>
+    request<{ state: PublishState }>('POST', `${clipPath(intent.clip_id)}/cancel`, { intent_id: intent.intent_id }),
+  resolveIntent: (intent: PublishIntent, outcome: 'PUBLISHED' | 'FAILED', providerVideoId?: string) =>
+    request<{ state: PublishState }>('POST', `${clipPath(intent.clip_id)}/resolve`, {
+      intent_id: intent.intent_id,
+      outcome,
+      ...(providerVideoId ? { provider_video_id: providerVideoId } : {}),
+    }),
 };

@@ -129,3 +129,10 @@ copies or substantial portions of the Software.
 - **Project URL:** https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
 - **License:** MIT License (full text: `packages/ytc_backends/src/ytc_backends/vision/models/LICENSE-yunet`)
 - **Shipped File:** `face_detection_yunet_2023mar.onnx`, unmodified, inside the `ytc_backends` wheel.
+
+---
+
+### 11. Caption fonts
+- **Shipped Files:** the 21 `.ttf` files in `data/fonts/` (Anton, Archivo Black, Bangers, Barlow Condensed, Bebas Neue, DM Sans, Inter, League Spartan, Montserrat, Nunito Sans, Open Sans, Oswald, Poppins, Raleway, Roboto, Rubik, Sora, TikTok Sans, Urbanist, Work Sans), unmodified.
+- **License:** SIL Open Font License 1.1 (full text: `data/fonts/OFL.txt`). Each font's copyright line is in `data/fonts/FONTS.md` and in the font file.
+- **Use:** burned into rendered captions by libass. The fonts may be bundled with this software but not sold on their own.

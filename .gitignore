@@ -84,6 +84,13 @@ scratch/
 data/*
 !data/**/.gitkeep
 !data/.gitkeep
+# Caption fonts ship with the repo (SIL OFL 1.1, see data/fonts/FONTS.md); unlicensed ones stay local.
+!data/fonts/
+data/fonts/*
+!data/fonts/*.ttf
+!data/fonts/OFL.txt
+!data/fonts/FONTS.md
+data/fonts/THEBOLDFONT.ttf
 
 # Raw and Rendered Media Extensions
 *.mp4

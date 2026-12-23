@@ -42,6 +42,7 @@ from .commands import (
     cmd_podcast,
     cmd_mcp_server,
     cmd_studio,
+    cmd_compute_worker,
 )
 
 __all__ = [
@@ -76,6 +77,7 @@ __all__ = [
     "cmd_podcast",
     "cmd_mcp_server",
     "cmd_studio",
+    "cmd_compute_worker",
 ]
 
 

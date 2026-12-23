@@ -61,6 +61,10 @@ COPY top_trending_videos_in_youtube/ top_trending_videos_in_youtube/
 COPY channel_watcher.py pinger_daemon.py trend_scorer.py attribution_engine.py ./
 COPY LICENSE README.md THIRD_PARTY_NOTICES.md ./
 
+# Caption fonts go to the system font folder, not /app/data: that path is a volume and would hide them.
+COPY data/fonts/ /usr/share/fonts/truetype/ytc-captions/
+RUN fc-cache -f /usr/share/fonts/truetype/ytc-captions && fc-list | grep -q "Anton"
+
 # Install package in editable mode for global CLI binary registration
 RUN pip install -e .
 

@@ -10,7 +10,7 @@ CAPTION_TEMPLATES: Dict[str, Dict[str, Any]] = {
     "default": {
         "name": "Default",
         "description": "Punchy word-by-word captions with a pop highlight and emojis",
-        "font_family": "THEBOLDFONT",
+        "font_family": "Anton",
         "font_size": 32,
         "font_color": "#FFFFFF",
         "highlight_color": "#FFE000",  # Bright yellow for active word
@@ -33,7 +33,7 @@ CAPTION_TEMPLATES: Dict[str, Dict[str, Any]] = {
     "hormozi": {
         "name": "Hormozi",
         "description": "Bold green highlight with a pill box behind active word",
-        "font_family": "THEBOLDFONT",
+        "font_family": "Anton",
         "font_size": 32,
         "font_color": "#FFFFFF",
         "highlight_color": "#00FF66",  # Bright green
@@ -56,7 +56,7 @@ CAPTION_TEMPLATES: Dict[str, Dict[str, Any]] = {
     "mrbeast": {
         "name": "MrBeast",
         "description": "Large yellow text with red pop highlights and expressive emojis",
-        "font_family": "THEBOLDFONT",
+        "font_family": "Anton",
         "font_size": 34,
         "font_color": "#FFFF00",  # Yellow
         "highlight_color": "#FF2D2D",  # Red
@@ -125,7 +125,7 @@ CAPTION_TEMPLATES: Dict[str, Dict[str, Any]] = {
     "neon": {
         "name": "Neon",
         "description": "Glowing cyan neon text with magenta highlights",
-        "font_family": "THEBOLDFONT",
+        "font_family": "Anton",
         "font_size": 30,
         "font_color": "#00FFFF",  # Cyan
         "highlight_color": "#FF00FF",  # Magenta
