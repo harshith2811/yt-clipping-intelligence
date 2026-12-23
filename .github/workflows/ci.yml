@@ -39,7 +39,7 @@ jobs:
           pip install -r cloud_api/requirements.txt
           pip install -e packages/ytc_protocol -e packages/ytc_edge -e packages/ytc_backends
           pip install -e .
-          pip install pytest-asyncio
+          pip install pytest-asyncio fonttools
 
       - name: Run Pytest Suite
         run: |
