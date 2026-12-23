@@ -10,6 +10,7 @@ Produces portrait (9:16) crops from landscape footage with:
 """
 
 from typing import List, Tuple, Optional, Dict, Any, Sequence
+import math
 import os
 import cv2
 import numpy as np
@@ -44,7 +45,7 @@ class FaceFocusedFramer:
         deadband_px: float = 24.0,
         optimizer_config: Optional[TrajectoryConfig] = None,
         min_face_ratio: float = 0.045,  # Min face dimension as fraction of frame height
-        scene_cut_score: float = 27.0,  # Mean HSV change (0-255) between samples that marks a cut
+        scene_cut_score: float = 20.0,  # Mean HSV change (0-255) between consecutive frames that marks a cut
     ):
         self.sample_fps = max(1.0, float(sample_fps))
         self.ema_alpha = ema_alpha
@@ -149,7 +150,11 @@ class FaceFocusedFramer:
         sample_interval = 1.0 / self.sample_fps
         effective_sample_fps = min(self.sample_fps, float(fps))
         next_sample_t = 0.0
-        start_frame = int(start_seconds * fps)
+        # First frame at or after the requested start, the frame FFmpeg's
+        # `-ss start` renders first. int() landed up to a frame early, which
+        # shifted every timestamp (28 ms on a 23.98 fps clip at 72.6 s) and
+        # made layout switches and crop cuts lag the real cut by a frame.
+        start_frame = int(math.ceil(start_seconds * fps - 1e-6))
         total_frames = int(duration_seconds * fps)
 
         cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
@@ -177,12 +182,36 @@ class FaceFocusedFramer:
         has_previous_result = False
         decimate_step = 2 if self.sample_fps > 6.0 else 1
 
+        def check_cut(image: np.ndarray, t_now: float) -> bool:
+            # Scene cut detection on every decoded frame: mean HSV change on a
+            # 96x54 thumbnail (the content score PySceneDetect uses). The old
+            # 32-bin histogram correlation found 8 of ~18 cuts in a fast-cut
+            # 58 s clip; this finds all 18. Hue is circular: take the short way.
+            nonlocal prev_thumb
+            thumb = cv2.cvtColor(
+                cv2.resize(image, (96, 54), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2HSV
+            ).astype(np.float32)
+            found = False
+            if prev_thumb is not None:
+                diff = np.abs(thumb - prev_thumb)
+                diff[..., 0] = np.minimum(diff[..., 0], 180.0 - diff[..., 0])
+                if float(diff.mean()) > self.scene_cut_score and (t_now - scene_cuts[-1]) >= 0.4:
+                    scene_cuts.append(t_now)
+                    found = True
+            prev_thumb = thumb
+            return found
+
+        pending_cut = False
         for i in range(total_frames):
-            t_rel = float(i) / fps
+            t_rel = (start_frame + i) / fps - start_seconds
             if t_rel + 1e-6 < next_sample_t:
-                # Accelerated sampling: skip pixel decoding for unneeded intermediate frames
+                # Skipped frame: no detectors, but still check for a cut so it
+                # is placed on its exact frame rather than the next sample.
                 if not cap.grab():
                     break
+                ok_skip, skipped = cap.retrieve()
+                if ok_skip and skipped is not None and check_cut(skipped, t_rel):
+                    pending_cut = True
                 continue
             next_sample_t += sample_interval
             if next_sample_t <= t_rel:
@@ -195,22 +224,8 @@ class FaceFocusedFramer:
             num_samples += 1
             sample_timestamps.append(t_rel)
 
-            # Scene cut detection: mean HSV change on a 96x54 thumbnail (the
-            # content score PySceneDetect uses). The old 32-bin histogram
-            # correlation found 8 of ~18 cuts in a fast-cut 58 s clip; this
-            # finds 17. Hue is circular, so take the short way round.
-            thumb = cv2.cvtColor(
-                cv2.resize(frame, (96, 54), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2HSV
-            ).astype(np.float32)
-
-            is_scene_cut = False
-            if prev_thumb is not None:
-                diff = np.abs(thumb - prev_thumb)
-                diff[..., 0] = np.minimum(diff[..., 0], 180.0 - diff[..., 0])
-                if float(diff.mean()) > self.scene_cut_score and (t_rel - scene_cuts[-1]) >= 0.4:
-                    scene_cuts.append(t_rel)
-                    is_scene_cut = True
-            prev_thumb = thumb
+            is_scene_cut = check_cut(frame, t_rel) or pending_cut
+            pending_cut = False
 
             # Detect focal point
             focal_x = None

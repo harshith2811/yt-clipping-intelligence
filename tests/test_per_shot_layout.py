@@ -187,3 +187,55 @@ def test_cut_detector_finds_hard_cuts_and_ignores_motion(tmp_path):
         assert abs(got - want) <= 0.1, cuts
     # Nothing was trackable, so the whole clip is one full-frame span.
     assert res["fit_intervals"] == [[0.0, pytest.approx(4.0, abs=0.1)]]
+
+
+@needs_ffmpeg
+def test_cuts_land_on_their_exact_frame_with_ffmpeg_timing(tmp_path):
+    # NTSC rate, a hard cut on frame 49, and a start time that is not on a frame
+    # boundary. Times must match FFmpeg's `-ss 0.5` timeline (first frame is the
+    # one at or after 0.5 s), and a cut on a skipped frame must not slip to the
+    # next sample. Both used to make layout switches lag by a frame.
+    fps = 24000 / 1001
+    src = tmp_path / "ntsc_cut.mp4"
+    subprocess.run(
+        [FFMPEG, "-v", "error", "-y",
+         "-f", "lavfi", "-i", f"color=c=navy:s=640x360:r=24000/1001:d={49 / fps:.6f}",
+         "-f", "lavfi", "-i", "color=c=orange:s=640x360:r=24000/1001:d=2",
+         "-filter_complex", "[0][1]concat=n=2:v=1[v]", "-map", "[v]", "-pix_fmt", "yuv420p", str(src)],
+        check=True, timeout=60,
+    )
+    cap = cv2.VideoCapture(str(src))
+    frames = []
+    while True:
+        ok, fr = cap.read()
+        if not ok:
+            break
+        frames.append(int(fr[180, 320, 2]) > 128)  # orange has high red
+    cap.release()
+    cut_frame = frames.index(True)
+
+    framer = FaceFocusedFramer(sample_fps=12.0)
+    framer.yunet = None
+    framer.face_cascade = None
+    framer.subject_segmenter = None
+    for start in (0.5, 0.52):
+        res = framer.analyze_crop_window(str(src), start_seconds=start, duration_seconds=3.0)
+        cuts = [c for c in res["trajectory"]["scene_cuts"] if c > 0]
+        assert len(cuts) == 1, cuts
+        assert abs(cuts[0] - (cut_frame / fps - start)) < 0.5 / fps, (start, cuts, cut_frame)
+
+
+def test_crop_jumps_on_the_cut_not_the_next_sample():
+    from yt_clipping.rendering.trajectory import ConstrainedTrajectoryOptimizer, TrajectoryConfig
+
+    ts = [i / 12.0 for i in range(48)]
+    centers = [400.0 if t < 2.0 else 1500.0 for t in ts]
+    cut = 1.96  # between the samples at 1.9167 and 2.0
+    opt = ConstrainedTrajectoryOptimizer(TrajectoryConfig(canvas_width=1920, crop_width=606, crop_height=1080))
+    res = opt.optimize(centers, timestamps=ts, scene_cuts=[0.0, cut], fps=12.0, crop_width=606, crop_height=1080)
+    expr = res.ffmpeg_crop_filter.split("'")[1]
+    env = lambda t: {"clip": lambda x, lo, hi: min(max(x, lo), hi), "gte": lambda a, b: float(a >= b),
+                     "t": t, "__builtins__": {}}
+    before = eval(expr, env(cut - 0.01))  # noqa: S307
+    after = eval(expr, env(cut + 0.001))  # noqa: S307
+    assert before < 300 and after > 1000, (before, after)

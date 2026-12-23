@@ -728,7 +728,8 @@ class RenderProfile:
         data_copy.setdefault("video_fade_out_seconds", 0.25)
         data_copy.setdefault("split_top_x", None)
         data_copy.setdefault("split_bot_x", None)
-        data_copy.setdefault("fast_blur", False)
+        data_copy.setdefault("fast_blur", True)
+        data_copy.setdefault("adaptive_layout", True)
         return cls(**data_copy)
 
 
