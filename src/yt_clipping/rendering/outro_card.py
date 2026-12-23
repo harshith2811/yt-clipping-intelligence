@@ -23,6 +23,7 @@ import json
 import re
 from ..utils.file_ops import safe_remove, safe_rmtree, atomic_replace
 from .encoder_config import get_encoder_args, is_nvenc
+from .fonts import fontsdir_option
 
 logger = logging.getLogger(__name__)
 
@@ -294,13 +295,13 @@ Dialogue: 1,{prompt_in_str},{dur_str},FooterPrompt,,0,0,0,,{{\\fad(200,200)}}{ct
                 vf = (
                     f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},"
                     f"boxblur=45:5,drawbox=x=0:y=0:w={w}:h={h}:color=0x060913@0.82:t=fill,"
-                    f"subtitles='{escaped_ass}'[v]"
+                    f"subtitles='{escaped_ass}'{fontsdir_option()}[v]"
                 )
             else:
                 cmd.extend(["-f", "lavfi", "-i", f"color=c=0x0B0F19:s={w}x{h}:d={dur:.2f}:r={fps}"])
                 vf = (
                     f"[0:v]drawbox=x=0:y=0:w={w}:h={h}:color=0x0F172A@0.5:t=fill,"
-                    f"subtitles='{escaped_ass}'[v]"
+                    f"subtitles='{escaped_ass}'{fontsdir_option()}[v]"
                 )
 
             # Audio input (synthesized bell chime)

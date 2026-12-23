@@ -101,7 +101,7 @@ def test_kinetic_karaoke_subtitle_generation(tmp_path):
 
     # Verify karaoke {\k...} tags and font styling
     assert r"{\k" in content
-    assert "Style: Default,Impact,58" in content
+    assert "Style: Default,Anton,58" in content  # shipped OFL stand-in for Impact
     assert "MarginV,290" in content or "290,1" in content
     assert "Dialogue:" in content
 
@@ -121,7 +121,9 @@ def test_ffmpeg_filtergraph_construction():
     # Blur background padding layout
     profile_blur = RenderProfile(width=1080, height=1920, layout_mode="blur_background")
     vf_blur = renderer.build_filtergraph(profile_blur, subtitle_ass_path="subs.ass")
-    assert "boxblur=25:5" in vf_blur
+    assert "scale=135:240" in vf_blur and "boxblur=4:2" in vf_blur  # fast blur is the default
+    full = renderer.build_filtergraph(RenderProfile(layout_mode="blur_background", fast_blur=False))
+    assert "boxblur=25:5" in full
     assert "overlay=0:(H-h)/2" in vf_blur
     assert "setsar=1" in vf_blur
     assert "subtitles='subs.ass'" in vf_blur
@@ -141,7 +143,8 @@ def test_ffmpeg_filtergraph_construction():
 
     # Verify split screen with subtitles burns onto stacked pad
     vf_split_subs = renderer.build_filtergraph(profile_split, subtitle_ass_path="subs.ass")
-    assert "[stacked]setsar=1,subtitles='subs.ass'[v]" in vf_split_subs
+    assert "[stacked]setsar=1,subtitles='subs.ass'" in vf_split_subs
+    assert vf_split_subs.endswith("[v]")
 
     cmd_split = renderer.build_ffmpeg_command("src.mp4", 0.0, 30.0, profile_split, "out.mp4", "subs.ass")
     assert "-filter_complex" in cmd_split
@@ -219,8 +222,8 @@ def test_hormozi_kinetic_bounce_subtitles_and_sentiment(tmp_path):
     with open(out_ass, "r", encoding="utf-8") as f:
         content = f.read()
 
-    # Verify Impact font, uppercase conversion, and bounce animations
-    assert "Style: Default,Impact," in content
+    # Verify Anton font (shipped stand-in for Impact), uppercase conversion, and bounce animations
+    assert "Style: Default,Anton," in content
     assert r"\fscx" in content  # Bounce animation tag
     assert "KILLER" in content     # Uppercase styling
     assert r"\c&H002020FF&" in content  # Danger crimson red for 'KILLER'

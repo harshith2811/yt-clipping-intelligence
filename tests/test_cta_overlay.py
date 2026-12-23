@@ -197,8 +197,8 @@ def test_cta_unsupported_style_fallback(cta_engine):
     cfg = CTAConfig(style="non_existent_cyber_style")
     style_def, events = cta_engine.generate_ass_events(clip_duration=10.0, config=cfg)
     assert "Style: CTA_Overlay" in style_def
-    # Should use modern_pill default font Impact
-    assert "Impact" in style_def
+    # Should use modern_pill default font Anton (shipped stand-in for Impact)
+    assert "Anton" in style_def
 
 
 # ---------------------------------------------------------------------------

@@ -67,3 +67,27 @@ def test_libass_selects_the_shipped_font(tmp_path):
     picks = re.findall(r"fontselect: \(([^,]+), [^)]*\) -> ([^,\s]+)", run.stderr)
     assert picks, "libass did not report its font choice"
     assert all(chosen.startswith(wanted.replace(" ", "")) for wanted, chosen in picks), picks
+
+
+def test_renderer_caption_cta_and_podcast_fonts_are_shipped():
+    # `yt-clip clip` / `run` / `podcast` captions name system fonts nowhere:
+    # Impact and Arial are not on Linux, so captions changed look per machine.
+    from src.yt_clipping.podcast.config import PodcastLayoutConfig
+    from src.yt_clipping.rendering.captions import SubtitleGenerator
+    from src.yt_clipping.rendering.cta_overlay import CTAConfig, CTAOverlayEngine
+
+    available = set().union(*(names_of(p) for p in SHIPPED))
+    used = {p["font_name"] for p in SubtitleGenerator.STYLE_PRESETS.values()}
+    used.add(CTAConfig().font_name)
+    used.add(PodcastLayoutConfig().font_name)
+    used.update(spec["font_name"] for spec in CTAOverlayEngine.STYLE_SPECS.values())
+    assert used <= available, sorted(used - available)
+
+
+def test_renderer_passes_the_fonts_folder_to_libass():
+    from src.yt_clipping.contracts.models import RenderProfile
+    from src.yt_clipping.rendering.renderer import FFmpegRenderer
+
+    vf = FFmpegRenderer().build_filtergraph(RenderProfile(layout_mode="blur_background"), subtitle_ass_path="s.ass")
+    assert ":fontsdir='" in vf
+    assert "data/fonts" in vf.replace("\\", "/")

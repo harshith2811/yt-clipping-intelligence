@@ -41,7 +41,7 @@ class CTAConfig:
     safe_zone_margin_bottom: int = 250  # px from bottom in 1080x1920
     safe_zone_margin_top: int = 150     # px from top
     safe_zone_margin_sides: int = 120   # px from sides
-    font_name: str = "Impact"
+    font_name: str = "Anton"
     font_size: int = 42
     bg_color: str = "#0F172A"      # Slate 900
     bg_opacity: float = 0.85       # ~85% opacity
@@ -128,7 +128,7 @@ class CTAOverlayEngine:
 
     STYLE_SPECS: Dict[str, Dict[str, Any]] = {
         "modern_pill": {
-            "font_name": "Impact",
+            "font_name": "Anton",
             "font_size": 52,
             "primary_color": "&H00FFFFFF",     # Crisp White text
             "secondary_color": "&H0000FFFF",   # Neon Cyan highlight
@@ -140,7 +140,7 @@ class CTAOverlayEngine:
             "border_style": 3,                 # Opaque bounding box
         },
         "neon_banner": {
-            "font_name": "Impact",
+            "font_name": "Anton",
             "font_size": 52,
             "primary_color": "&H00FFFFFF",     # Crisp White text
             "secondary_color": "&H00FFFF00",   # Electric Neon Cyan/Yellow
@@ -152,7 +152,7 @@ class CTAOverlayEngine:
             "border_style": 3,
         },
         "minimal": {
-            "font_name": "Arial",
+            "font_name": "Roboto",
             "font_size": 44,
             "primary_color": "&H00F1F5F9",     # Slate 100
             "secondary_color": "&H00CBD5E1",   # Slate 300
@@ -301,7 +301,7 @@ class CTAOverlayEngine:
         # Style line
         style_def = self.generate_ass_style(cfg.style, custom_style_name=style_name)
         spec = self.STYLE_SPECS.get(cfg.style, self.STYLE_SPECS["modern_pill"])
-        base_font = spec.get("font_name", "Impact")
+        base_font = spec.get("font_name", "Anton")
         if "🔔" in escaped_text:
             escaped_text = escaped_text.replace("🔔", f"{{\\fnSegoe UI Emoji}}🔔{{\\fn{base_font}}}")
 

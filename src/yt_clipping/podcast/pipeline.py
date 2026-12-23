@@ -19,6 +19,7 @@ from .shot_detector import PodcastShotDetector, PodcastShot, PodcastShotType
 from .layout import build_podcast_split_filtergraph, build_podcast_closeup_filtergraph, escape_libass_path
 from .captions import PodcastSubtitleGenerator
 from ..rendering.cta_overlay import CTAOverlayEngine, CTAConfig
+from ..rendering.fonts import fontsdir_option
 
 
 
@@ -357,7 +358,7 @@ class PodcastShortMaker:
             cmd_burn = [
                 self.ffmpeg_bin, "-y",
                 "-i", merged_raw,
-                "-vf", f"subtitles='{sub_esc}'",
+                "-vf", f"subtitles='{sub_esc}'{fontsdir_option()}",
                 "-c:v", self.config.vcodec,
                 "-preset", "ultrafast" if self.config.preview else "fast",
                 "-pix_fmt", "yuv420p",

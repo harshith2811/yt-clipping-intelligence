@@ -21,7 +21,7 @@ class PodcastLayoutConfig:
     divider_color: str = "0x202020"
     burn_subtitles: bool = True
     subtitle_preset: str = "podcast"
-    font_name: str = "Impact"
+    font_name: str = "Anton"
     font_size: int = 70
     margin_v: Optional[int] = None  # Defaults to height // 2 (exact center divider)
     preview: bool = False           # If True, scales down to 540x960 for fast iteration

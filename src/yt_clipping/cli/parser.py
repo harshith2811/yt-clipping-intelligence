@@ -244,6 +244,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="Enable broadcast hook pacing and anti-pop audio transitions (default true)",
     )
+    p_auto.add_argument(
+        "--adaptive-layout",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="active_speaker/auto: show the full frame on shots without a face or person, such as screenshots and charts (default true)",
+    )
     p_auto.set_defaults(func=cmd_autoprobe)
 
     # Run command
@@ -253,7 +259,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--min-duration", type=float, default=15.0, help="Minimum highlight clip duration in seconds (default: 15.0)")
     p_run.add_argument("--max-duration", type=float, default=60.0, help="Maximum highlight clip duration in seconds (default: 60.0)")
     p_run.add_argument("--dry-run", action=argparse.BooleanOptionalAction, default=True, help="Simulate autopost handoff (default true)")
-    p_run.add_argument("--layout", default="blur_background", choices=["blur_background", "crop_center", "split_screen", "active_speaker"], help="Visual layout profile")
+    p_run.add_argument("--layout", default="blur_background", choices=["auto", "blur_background", "crop_center", "split_screen", "active_speaker"], help="Visual layout profile (auto picks per clip from face tracking)")
     p_run.add_argument("--subtitle-preset", default="hormozi", choices=["hormozi", "beast_bounce", "neon_cyber", "karaoke_gold", "bold_social", "karaoke", "clean_editorial", "classic"], help="Subtitle animation and aesthetic styling preset")
     p_run.add_argument("--threshold", type=float, default=65.0, help="Score threshold for auto-approval")
     p_run.add_argument("--gpu", action="store_true", help="Enable NVIDIA NVENC GPU hardware acceleration")
@@ -333,6 +339,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Enable broadcast hook pacing and anti-pop audio transitions (default true)",
     )
     p_run.add_argument(
+        "--adaptive-layout",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="active_speaker/auto: show the full frame on shots without a face or person, such as screenshots and charts (default true)",
+    )
+    p_run.add_argument(
         "--compute",
         choices=["local", "remote"],
         default=None,
@@ -356,7 +368,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_clip.add_argument("--max-clips", type=int, default=1, help="Number of viral clips to extract and render (default: 1)")
     p_clip.add_argument("--min-duration", type=float, default=15.0, help="Minimum highlight clip duration in seconds (default: 15.0)")
     p_clip.add_argument("--max-duration", type=float, default=60.0, help="Maximum highlight clip duration in seconds (default: 60.0)")
-    p_clip.add_argument("--layout", default="blur_background", choices=["blur_background", "crop_center", "split_screen", "active_speaker"], help="Visual layout profile")
+    p_clip.add_argument("--layout", default="blur_background", choices=["auto", "blur_background", "crop_center", "split_screen", "active_speaker"], help="Visual layout profile (auto picks per clip from face tracking)")
     p_clip.add_argument("--subtitle-preset", default="hormozi", choices=["hormozi", "beast_bounce", "neon_cyber", "karaoke_gold", "bold_social", "karaoke", "clean_editorial", "classic"], help="Subtitle animation and aesthetic styling preset")
     p_clip.add_argument("--threshold", type=float, default=65.0, help="Score threshold for auto-approval")
     p_clip.add_argument("--gpu", action="store_true", help="Enable NVIDIA NVENC GPU hardware acceleration")
@@ -430,6 +442,12 @@ def build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=True,
         help="Enable broadcast hook pacing and anti-pop audio transitions (default true)",
+    )
+    p_clip.add_argument(
+        "--adaptive-layout",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="active_speaker/auto: show the full frame on shots without a face or person, such as screenshots and charts (default true)",
     )
     p_clip.set_defaults(func=cmd_clip)
 
