@@ -20,6 +20,7 @@ from .trajectory import (
     KinematicSegment,
     TrajectoryResult,
     ConstrainedTrajectoryOptimizer,
+    piecewise_time_expression,
     solveh_banded,
 )
 
@@ -341,12 +342,9 @@ class FaceFocusedFramer:
                 min_x = min(x for _, _, x in shot_crops)
                 max_x = max(x for _, _, x in shot_crops)
                 if (max_x - min_x) >= (src_w * 0.10):
-                    expr = str(shot_crops[-1][2])
-                    for k in range(len(shot_crops) - 2, -1, -1):
-                        t_bound = shot_crops[k][1]
-                        x_val = shot_crops[k][2]
-                        expr = f"if(lt(t,{t_bound:.2f}),{x_val},{expr})"
-                    dynamic_crop_filter = f"crop={crop_w}:{crop_h}:'{expr}':0"
+                    expr = piecewise_time_expression([[(t_s, x), (t_e, x)] for t_s, t_e, x in shot_crops])
+                    if expr is not None:
+                        dynamic_crop_filter = f"crop={crop_w}:{crop_h}:'{expr}':0"
             elif len(time_positions) >= 2:
                 first_half = [x for t_pos, x in time_positions if t_pos < duration_seconds * 0.5]
                 second_half = [x for t_pos, x in time_positions if t_pos >= duration_seconds * 0.5]
