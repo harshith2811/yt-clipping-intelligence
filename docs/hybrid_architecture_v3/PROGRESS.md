@@ -1,6 +1,6 @@
 # Architecture V3.1 progress
 
-Status on 2026-12-22. Nothing below has run against live Supabase, Render, YouTube or Meta.
+Status on 2026-12-23. PR #1 and PR #2 are merged into `main`. Nothing below has run against live Supabase, Render, YouTube or Meta.
 
 ## Built
 
@@ -18,10 +18,10 @@ Status on 2026-12-22. Nothing below has run against live Supabase, Render, YouTu
 
 ## Verified
 
-- GitHub Actions on PR #1, Linux, Python 3.11 and 3.12: 1058 passed, 0 failed, 5 skipped each (Windows-installer test and tests that need sample media or YOLO weights). Cloud image gate passes.
+- GitHub Actions on `main` after both merges (d77e6a2), Linux, Python 3.11 and 3.12: 1092 passed, 0 failed, 5 skipped each (Windows-installer test and tests that need sample media or YOLO weights). Cloud image gate passes.
 - Render worker: the real `RemoteComputeProvider` and `RenderStage` against the worker under uvicorn, including a real FFmpeg render checked with ffprobe; key, path confinement, busy and malformed-plan refusals (`tests/test_compute_worker.py`).
 - Publish review: list, reject, preview signing and approve-from-queue against real PostgreSQL (`tests/cloud/test_cloud_review_queue.py`). The built Studio in headless Chrome against the real cloud API, with stand-ins for Supabase Auth and Storage: sign-in, queue, preview playback of a real MP4, approval gated on the confirmation box, creating a request from a rendered clip, resolving an unknown outcome, filters, no overflow at 390 px, no console errors; the database showed `APPROVED` and `PUBLISHED` with the right hash and post ID.
-- Full suite, nothing ignored, real PostgreSQL 15: 1097 passed, 0 failed, 0 skipped (Python 3.12, Windows, 2026-12-23, branch `feature/render-worker-and-review`). Run `python -m pytest -o addopts= tests packages`. Plain `pytest` skips the cloud and gate suites because of `addopts` in `pytest.ini`.
+- Full suite, nothing ignored, real PostgreSQL 15: 1097 passed, 0 failed, 0 skipped (Python 3.12, Windows, 2026-12-23, the code now on `main`). Run `python -m pytest -o addopts= tests packages`. Plain `pytest` skips the cloud and gate suites because of `addopts` in `pytest.ini`.
 - Real `SyncLoop` against uvicorn and PostgreSQL, including publishing and preview upload.
 - Cloud image: selfcheck passes at 61.9 MB RSS (budget 120 MB).
 - Windows installer: run twice in an isolated profile, both exit 0; device seen by the cloud with 21 capabilities; no plaintext device token on disk.
