@@ -172,6 +172,7 @@ class FaceFocusedFramer:
 
         # Keyframe decimation optimization for high sample rates (> 6.0 FPS)
         last_known_focal_x: Optional[float] = None
+        has_previous_result = False
         decimate_step = 2 if self.sample_fps > 6.0 else 1
 
         for i in range(total_frames):
@@ -209,10 +210,14 @@ class FaceFocusedFramer:
             focal_x = None
             run_detection = (num_samples == 1) or is_scene_cut or (num_samples % decimate_step == 0)
 
-            if not run_detection and last_known_focal_x is not None:
+            if not run_detection and has_previous_result:
+                # Reuse the latest detection, including a miss: on screen-only
+                # shots re-running the whole detector chain every sample was
+                # most of the analysis time.
                 focal_x = last_known_focal_x
-                face_detected_count += 1
-                subject_detected_count += 1
+                if focal_x is not None:
+                    face_detected_count += 1
+                    subject_detected_count += 1
             else:
                 # 1. Primary: YuNet Deep Learning Face Detector
                 if self.yunet is not None:
@@ -246,8 +251,10 @@ class FaceFocusedFramer:
                     except Exception:
                         pass
 
-                # 2. Secondary: Haar Cascade Detector
-                if focal_x is None and self.face_cascade is not None:
+                # 2. Secondary: Haar cascade, only when YuNet is unavailable. On 540
+                # sampled frames its extra hits over YuNet were false positives
+                # (belts, knees, logos, screens), at ~100-150 ms a call.
+                if focal_x is None and self.face_cascade is not None and self.yunet is None:
                     scale = 0.5
                     small_frame = cv2.resize(frame, (0, 0), fx=scale, fy=scale)
                     gray = cv2.cvtColor(small_frame, cv2.COLOR_BGR2GRAY)
@@ -282,8 +289,8 @@ class FaceFocusedFramer:
                     except Exception:
                         pass
 
-                if focal_x is not None:
-                    last_known_focal_x = focal_x
+                last_known_focal_x = focal_x
+                has_previous_result = True
 
             raw_focal_centers.append(focal_x)
 
