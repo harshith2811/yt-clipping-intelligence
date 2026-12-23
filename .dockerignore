@@ -35,6 +35,12 @@ htmlcov/
 data/
 data/*
 !data/.gitkeep
+# Caption fonts are baked into the image (SIL OFL 1.1); the unlicensed one never is.
+!data/fonts/
+!data/fonts/*.ttf
+!data/fonts/OFL.txt
+!data/fonts/FONTS.md
+data/fonts/THEBOLDFONT.ttf
 clips/
 clips/*
 
