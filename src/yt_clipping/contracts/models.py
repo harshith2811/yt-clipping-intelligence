@@ -698,7 +698,8 @@ class RenderProfile:
     video_fade_out_seconds: float = 0.25  # 250ms outro video transition
     split_top_x: Optional[int] = None     # Dynamic centroid offset for top speaker in split_screen
     split_bot_x: Optional[int] = None     # Dynamic centroid offset for bottom speaker in split_screen
-    fast_blur: bool = False               # High-efficiency bokeh pyramid downsampled blur (5x-8x faster rendering)
+    fast_blur: bool = True                # Blur a 1/8-size copy: looks the same, ~2.8x faster blur_background renders
+    adaptive_layout: bool = True          # active_speaker: show the full frame on shots with no trackable subject
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -727,7 +728,8 @@ class RenderProfile:
         data_copy.setdefault("video_fade_out_seconds", 0.25)
         data_copy.setdefault("split_top_x", None)
         data_copy.setdefault("split_bot_x", None)
-        data_copy.setdefault("fast_blur", False)
+        data_copy.setdefault("fast_blur", True)
+        data_copy.setdefault("adaptive_layout", True)
         return cls(**data_copy)
 
 

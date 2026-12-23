@@ -107,7 +107,7 @@ class SubtitleGenerator:
 
     STYLE_PRESETS: Dict[str, Dict[str, Any]] = {
         "podcast": {
-            "font_name": "Impact",
+            "font_name": "Anton",
             "font_size": 72,
             "primary_color": "&H00FFFFFF",     # Crisp White text
             "secondary_color": "&H0000FFFF",   # Neon Yellow active highlight
@@ -126,7 +126,7 @@ class SubtitleGenerator:
             "emoji_badges": False,
         },
         "hormozi": {
-            "font_name": "Impact",
+            "font_name": "Anton",
             "font_size": 72,
             "primary_color": "&H00FFFFFF",     # Crisp White text
             "secondary_color": "&H0000FFFF",   # Neon Yellow active highlight
@@ -135,7 +135,7 @@ class SubtitleGenerator:
             "bold": -1,
             "outline": 7,
             "shadow": 3,
-            "margin_v": 650,                   # Center-lower mobile safe zone
+            "margin_v": 540,                   # Just below the full-frame band (ends at y=1264), above the platform UI
             "chunk_size": 2,                   # Rapid 2-word mobile retention pacing
             "word_highlight": True,
             "bounce_animation": True,
@@ -144,7 +144,7 @@ class SubtitleGenerator:
             "emoji_badges": False,
         },
         "beast_bounce": {
-            "font_name": "Impact",
+            "font_name": "Anton",
             "font_size": 74,
             "primary_color": "&H00FFFFFF",     # Crisp White text
             "secondary_color": "&H0033FF00",   # Electric Lime Green active
@@ -153,7 +153,7 @@ class SubtitleGenerator:
             "bold": -1,
             "outline": 8,
             "shadow": 4,
-            "margin_v": 650,
+            "margin_v": 540,
             "chunk_size": 2,                   # Rapid 2-word chunks
             "word_highlight": True,
             "bounce_animation": True,
@@ -162,7 +162,7 @@ class SubtitleGenerator:
             "emoji_badges": False,
         },
         "neon_cyber": {
-            "font_name": "Arial Black",
+            "font_name": "Archivo Black",
             "font_size": 66,
             "primary_color": "&H00FFFFFF",
             "secondary_color": "&H00FFFF00",   # Electric Cyan active
@@ -171,7 +171,7 @@ class SubtitleGenerator:
             "bold": -1,
             "outline": 6,
             "shadow": 3,
-            "margin_v": 650,
+            "margin_v": 540,
             "chunk_size": 2,
             "word_highlight": True,
             "bounce_animation": True,
@@ -180,7 +180,7 @@ class SubtitleGenerator:
             "emoji_badges": False,
         },
         "karaoke_gold": {
-            "font_name": "Impact",
+            "font_name": "Anton",
             "font_size": 68,
             "primary_color": "&H00FFFFFF",
             "secondary_color": "&H0000D7FF",   # Rich Gold progressive fill
@@ -189,7 +189,7 @@ class SubtitleGenerator:
             "bold": -1,
             "outline": 6,
             "shadow": 3,
-            "margin_v": 650,
+            "margin_v": 540,
             "chunk_size": 2,
             "word_highlight": True,
             "bounce_animation": False,
@@ -199,7 +199,7 @@ class SubtitleGenerator:
             "use_karaoke_tags": True,
         },
         "bold_social": {
-            "font_name": "Arial",
+            "font_name": "Roboto",
             "font_size": 56,
             "primary_color": "&H00FFFFFF",     # White text
             "secondary_color": "&H0000FFFF",   # Bright Yellow active highlight
@@ -217,7 +217,7 @@ class SubtitleGenerator:
             "emoji_badges": False,
         },
         "karaoke": {
-            "font_name": "Impact",
+            "font_name": "Anton",
             "font_size": 58,
             "primary_color": "&H00FFFFFF",
             "secondary_color": "&H0000FFFF",   # Yellow karaoke fill
@@ -236,7 +236,7 @@ class SubtitleGenerator:
             "use_karaoke_tags": True,
         },
         "clean_editorial": {
-            "font_name": "Arial",
+            "font_name": "Roboto",
             "font_size": 48,
             "primary_color": "&H00FFFFFF",
             "secondary_color": "&H00CCCCCC",
@@ -254,7 +254,7 @@ class SubtitleGenerator:
             "emoji_badges": False,
         },
         "classic": {
-            "font_name": "Arial",
+            "font_name": "Roboto",
             "font_size": 52,
             "primary_color": "&H00FFFFFF",
             "secondary_color": "&H0000FFFF",

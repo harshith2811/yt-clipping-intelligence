@@ -223,7 +223,7 @@ class ConstrainedTrajectoryOptimizer:
 
         # Build FFmpeg crop filter
         ffmpeg_filter, is_dynamic = self._build_ffmpeg_crop_expression(
-            crop_w, crop_h, smoothed_crop_x, ts, shots, segments, canvas_w
+            crop_w, crop_h, smoothed_crop_x, ts, shots, segments, canvas_w, cut_ts_list
         )
 
         return TrajectoryResult(
@@ -569,6 +569,7 @@ class ConstrainedTrajectoryOptimizer:
         shots: List[Tuple[int, int]],
         segments: List[KinematicSegment],
         canvas_w: int,
+        scene_cuts: Optional[Sequence[float]] = None,
     ) -> Tuple[str, bool]:
         """Constructs an executable FFmpeg filter expression representing holds, cuts, and smooth pans."""
         if len(crop_xs) == 0:
@@ -587,16 +588,29 @@ class ConstrainedTrajectoryOptimizer:
         xs = np.asarray(crop_xs, dtype=np.float64)
         ts = np.asarray(timestamps, dtype=np.float64)
 
+        cuts = sorted(float(c) for c in (scene_cuts or []))
+
+        def shot_start_time(s_start: int) -> float:
+            # Jump on the cut's own frame when it fell between two samples.
+            t_first = float(ts[s_start])
+            if s_start == 0:
+                return t_first
+            t_prev = float(ts[s_start - 1])
+            inside = [c for c in cuts if t_prev < c <= t_first]
+            return inside[-1] if inside else t_first
+
         shot_keyframes: List[List[Tuple[float, float]]] = []
         if not has_pan:
             # 2. Cuts without real pans: hold each shot at its median position.
             for s_start, s_end in shots:
                 med_shot = float(np.median(xs[s_start : s_end + 1]))
-                shot_keyframes.append([(float(ts[s_start]), med_shot), (float(ts[s_end]), med_shot)])
+                shot_keyframes.append([(shot_start_time(s_start), med_shot), (float(ts[s_end]), med_shot)])
         else:
             # 3. Pans: follow the smoothed path, simplified to keyframes per shot.
             for s_start, s_end in shots:
-                shot_keyframes.append(list(zip(ts[s_start : s_end + 1].tolist(), xs[s_start : s_end + 1].tolist())))
+                points = list(zip(ts[s_start : s_end + 1].tolist(), xs[s_start : s_end + 1].tolist()))
+                points[0] = (shot_start_time(s_start), points[0][1])
+                shot_keyframes.append(points)
 
         expr = piecewise_time_expression(shot_keyframes)
         if expr is None:

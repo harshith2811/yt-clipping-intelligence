@@ -23,9 +23,32 @@ from .captions import SubtitleGenerator
 from .face_tracker import FaceFocusedFramer
 from .cta_overlay import CTAOverlayEngine, CTAConfig
 from .outro_card import OutroCardEngine, OutroCardConfig
+from .fonts import fontsdir_option
 
 
 logger = logging.getLogger(__name__)
+
+
+def _clean_spans(spans: Optional[List[List[float]]]) -> List[List[float]]:
+    """Valid, sorted [start, end) spans in clip seconds."""
+    out: List[List[float]] = []
+    for item in spans or []:
+        try:
+            a, b = float(item[0]), float(item[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if b - a > 1e-3 and a >= 0:
+            out.append([a, b])
+    out.sort()
+    return out
+
+
+def _span_expression(spans: List[List[float]]) -> str:
+    """1 inside any span, 0 outside, as a shallow FFmpeg expression in t."""
+    from .trajectory import _balanced_sum
+
+    terms = [f"+(gte(t,{a:.3f})-gte(t,{b:.3f}))" for a, b in spans]
+    return "(0" + _balanced_sum(terms) + ")"
 
 
 class RenderingError(RuntimeError):
@@ -93,6 +116,7 @@ class FFmpegRenderer(Renderer):
         crop_override: Optional[str] = None,
         duration_seconds: Optional[float] = None,
         attribution_text: Optional[str] = None,
+        fit_intervals: Optional[List[List[float]]] = None,
     ) -> str:
         """
         Builds FFmpeg video filtergraph for vertical 9:16 cropping.
@@ -110,7 +134,7 @@ class FFmpegRenderer(Renderer):
         should_burn = (profile.burn_subtitles or getattr(profile, "enable_cta", False))
         if subtitle_ass_path and should_burn:
             escaped_path = escape_ffmpeg_subtitle_path(subtitle_ass_path)
-            escaped_sub = f",subtitles='{escaped_path}'"
+            escaped_sub = f",subtitles='{escaped_path}'{fontsdir_option()}"
 
         # Broadcast Polish: Subtle video hook fade-in and smooth outro fade-out
         fade_vf = ""
@@ -169,6 +193,22 @@ class FFmpegRenderer(Renderer):
         if profile.layout_mode == "active_speaker":
             # FEATURE-02 dynamic crop framing
             crop_filter = crop_override or f"crop=ih*9/16:ih:(iw-ow)/2:0"
+            spans = _clean_spans(fit_intervals)
+            if spans and getattr(profile, "adaptive_layout", True):
+                # Per-shot layout: shots with no trackable subject (screenshots,
+                # charts, b-roll) show the whole frame over a blurred backdrop;
+                # the speaker crop is laid on top everywhere else.
+                fit_expr = _span_expression(spans)
+                return (
+                    f"[0:v]split=3[in_spk][in_bg][in_fg];"
+                    f"[in_spk]{crop_filter},scale={w}:{h},setsar=1[spk];"
+                    f"[in_bg]scale={w//8}:{h//8}:force_original_aspect_ratio=increase,crop={w//8}:{h//8},"
+                    f"boxblur=4:2,scale={w}:{h}:flags=bilinear,setsar=1[bg];"
+                    f"[in_fg]scale={w}:-2,setsar=1[fg];"
+                    f"[bg][fg]overlay=0:(H-h)/2[fit];"
+                    f"[fit][spk]overlay=0:0:enable='lt({fit_expr},0.5)'[comp];"
+                    f"[comp]setsar=1{escaped_sub}{badge_vf}{fade_vf}[v]"
+                )
             return f"[0:v]{crop_filter},scale={w}:{h},setsar=1{escaped_sub}{badge_vf}{fade_vf}[v]"
 
         # Default Center 9:16 crop
@@ -185,6 +225,7 @@ class FFmpegRenderer(Renderer):
         subtitle_ass_path: Optional[str] = None,
         crop_override: Optional[str] = None,
         attribution_text: Optional[str] = None,
+        fit_intervals: Optional[List[List[float]]] = None,
     ) -> List[str]:
         """Assembles standard FFmpeg command line arguments with H.264 yuv420p profile and anti-pop audio fades."""
         vf = self.build_filtergraph(
@@ -193,6 +234,7 @@ class FFmpegRenderer(Renderer):
             crop_override=crop_override,
             duration_seconds=duration_seconds,
             attribution_text=attribution_text,
+            fit_intervals=fit_intervals,
         )
         is_complex = profile.layout_mode in ("split_screen", "blur_background", "active_speaker") or ";" in vf or "[v]" in vf
         if is_complex:
@@ -316,6 +358,7 @@ class FFmpegRenderer(Renderer):
         # Compute dynamic framing and auto-layout resolution
         effective_profile = profile
         crop_override = None
+        fit_intervals: Optional[List[List[float]]] = None
         if profile.layout_mode == "auto":
             framer_res = self.face_framer.analyze_crop_window(
                 video_path=source_path,
@@ -324,6 +367,7 @@ class FFmpegRenderer(Renderer):
             )
             rec_layout = framer_res.get("recommended_layout", "blur_background")
             crop_override = framer_res.get("ffmpeg_crop_filter") if rec_layout == "active_speaker" else None
+            fit_intervals = framer_res.get("fit_intervals") if rec_layout == "active_speaker" else None
             # Clone profile with dynamically resolved layout mode
             from dataclasses import replace
             effective_profile = replace(profile, layout_mode=rec_layout)
@@ -334,6 +378,7 @@ class FFmpegRenderer(Renderer):
                 duration_seconds=candidate.duration_seconds,
             )
             crop_override = framer_res.get("ffmpeg_crop_filter")
+            fit_intervals = framer_res.get("fit_intervals")
 
         cmd = self.build_ffmpeg_command(
             source_path=source_path,
@@ -344,6 +389,7 @@ class FFmpegRenderer(Renderer):
             subtitle_ass_path=sub_path,
             crop_override=crop_override,
             attribution_text=attribution_text,
+            fit_intervals=fit_intervals,
         )
 
         # Attempt to run FFmpeg CLI
@@ -372,6 +418,7 @@ class FFmpegRenderer(Renderer):
                 subtitle_ass_path=sub_path,
                 crop_override=crop_override,
                 attribution_text=attribution_text,
+                fit_intervals=fit_intervals,
             )
             try:
                 res_cpu = subprocess.run(cpu_cmd, capture_output=True, text=True, timeout=180)

@@ -15,13 +15,14 @@ Status on 2026-12-23. PR #1 and PR #2 are merged into `main`. Nothing below has 
 | Linux edge node | `docker/edge_node` | |
 | Studio | `frontend/src/components/{cloud,devices,jobs,review}`, `frontend/src/lib/cloud` | Supabase sign-in, devices, jobs, publish review |
 | Render worker | `src/yt_clipping/orchestration/compute/worker_server.py` | `yt-clip compute-worker`, the server for `--compute remote` |
+| Per-shot layout | `src/yt_clipping/rendering/face_tracker.py`, `renderer.py` | In `active_speaker` and `auto` clips, shots with no face or person (screenshots, charts, b-roll) show the full frame over a blurred backdrop. Turn off with `--no-adaptive-layout`. `--layout auto` works on `run` and `clip`. |
 
 ## Verified
 
 - GitHub Actions on `main` after both merges (d77e6a2), Linux, Python 3.11 and 3.12: 1092 passed, 0 failed, 5 skipped each (Windows-installer test and tests that need sample media or YOLO weights). Cloud image gate passes.
 - Render worker: the real `RemoteComputeProvider` and `RenderStage` against the worker under uvicorn, including a real FFmpeg render checked with ffprobe; key, path confinement, busy and malformed-plan refusals (`tests/test_compute_worker.py`).
 - Publish review: list, reject, preview signing and approve-from-queue against real PostgreSQL (`tests/cloud/test_cloud_review_queue.py`). The built Studio in headless Chrome against the real cloud API, with stand-ins for Supabase Auth and Storage: sign-in, queue, preview playback of a real MP4, approval gated on the confirmation box, creating a request from a rendered clip, resolving an unknown outcome, filters, no overflow at 390 px, no console errors; the database showed `APPROVED` and `PUBLISHED` with the right hash and post ID.
-- Full suite, nothing ignored, real PostgreSQL 15: 1112 passed, 0 failed, 0 skipped (Python 3.12, Windows, 2026-12-23, branch `fix/active-speaker-long-clips`). Run `python -m pytest -o addopts= tests packages`. Plain `pytest` skips the cloud and gate suites because of `addopts` in `pytest.ini`.
+- Full suite, nothing ignored, real PostgreSQL 15: 1130 passed, 0 failed, 0 skipped (Python 3.12, Windows, 2026-12-23, branch `feature/per-shot-layout`). Run `python -m pytest -o addopts= tests packages`. Plain `pytest` skips the cloud and gate suites because of `addopts` in `pytest.ini`.
 - Real clipping run on a 5-minute 1080p fast-cut video (`yt-clip clip --max-clips 3 --layout active_speaker`): 3 clips, 1080×1920 with audio and captions, 3 min 23 s on this PC (GTX 1650, CPU encode). Face analysis is the slowest stage. `yt-clip --help` takes 1.4 s.
 - Real `SyncLoop` against uvicorn and PostgreSQL, including publishing and preview upload.
 - Cloud image: selfcheck passes at 61.9 MB RSS (budget 120 MB).
@@ -42,5 +43,4 @@ Status on 2026-12-23. PR #1 and PR #2 are merged into `main`. Nothing below has 
 ## Not built
 
 - Publishing-account sign-in. This belongs to OmniPost, a separate project that will connect through the publish-intent API.
-- Per-shot layout switching. `auto` picks one layout per clip, so in a clip that mixes faces with screenshots or charts, `active_speaker` crops the non-face shots and cuts off text.
-- A rights check before ingesting platform URLs.
+- Rights checks before ingesting platform URLs are the operator's call and out of scope here. The existing `rights` ledger still gates processing.

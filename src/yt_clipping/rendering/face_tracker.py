@@ -10,6 +10,7 @@ Produces portrait (9:16) crops from landscape footage with:
 """
 
 from typing import List, Tuple, Optional, Dict, Any, Sequence
+import math
 import os
 import cv2
 import numpy as np
@@ -44,6 +45,7 @@ class FaceFocusedFramer:
         deadband_px: float = 24.0,
         optimizer_config: Optional[TrajectoryConfig] = None,
         min_face_ratio: float = 0.045,  # Min face dimension as fraction of frame height
+        scene_cut_score: float = 20.0,  # Mean HSV change (0-255) between consecutive frames that marks a cut
     ):
         self.sample_fps = max(1.0, float(sample_fps))
         self.ema_alpha = ema_alpha
@@ -53,6 +55,7 @@ class FaceFocusedFramer:
         self.max_pan_acceleration = max_pan_acceleration
         self.deadband_px = deadband_px
         self.min_face_ratio = min_face_ratio
+        self.scene_cut_score = float(scene_cut_score)
         self.model_type = "haar_cascade"
 
         # Initialize Trajectory Optimizer if constrained mode
@@ -147,7 +150,11 @@ class FaceFocusedFramer:
         sample_interval = 1.0 / self.sample_fps
         effective_sample_fps = min(self.sample_fps, float(fps))
         next_sample_t = 0.0
-        start_frame = int(start_seconds * fps)
+        # First frame at or after the requested start, the frame FFmpeg's
+        # `-ss start` renders first. int() landed up to a frame early, which
+        # shifted every timestamp (28 ms on a 23.98 fps clip at 72.6 s) and
+        # made layout switches and crop cuts lag the real cut by a frame.
+        start_frame = int(math.ceil(start_seconds * fps - 1e-6))
         total_frames = int(duration_seconds * fps)
 
         cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
@@ -167,7 +174,7 @@ class FaceFocusedFramer:
         raw_focal_centers: List[Optional[float]] = []
 
         # Shot boundary tracking via histogram correlation
-        prev_hist = None
+        prev_thumb: Optional[np.ndarray] = None
         scene_cuts: List[float] = [0.0]
 
         # Keyframe decimation optimization for high sample rates (> 6.0 FPS)
@@ -175,12 +182,36 @@ class FaceFocusedFramer:
         has_previous_result = False
         decimate_step = 2 if self.sample_fps > 6.0 else 1
 
+        def check_cut(image: np.ndarray, t_now: float) -> bool:
+            # Scene cut detection on every decoded frame: mean HSV change on a
+            # 96x54 thumbnail (the content score PySceneDetect uses). The old
+            # 32-bin histogram correlation found 8 of ~18 cuts in a fast-cut
+            # 58 s clip; this finds all 18. Hue is circular: take the short way.
+            nonlocal prev_thumb
+            thumb = cv2.cvtColor(
+                cv2.resize(image, (96, 54), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2HSV
+            ).astype(np.float32)
+            found = False
+            if prev_thumb is not None:
+                diff = np.abs(thumb - prev_thumb)
+                diff[..., 0] = np.minimum(diff[..., 0], 180.0 - diff[..., 0])
+                if float(diff.mean()) > self.scene_cut_score and (t_now - scene_cuts[-1]) >= 0.4:
+                    scene_cuts.append(t_now)
+                    found = True
+            prev_thumb = thumb
+            return found
+
+        pending_cut = False
         for i in range(total_frames):
-            t_rel = float(i) / fps
+            t_rel = (start_frame + i) / fps - start_seconds
             if t_rel + 1e-6 < next_sample_t:
-                # Accelerated sampling: skip pixel decoding for unneeded intermediate frames
+                # Skipped frame: no detectors, but still check for a cut so it
+                # is placed on its exact frame rather than the next sample.
                 if not cap.grab():
                     break
+                ok_skip, skipped = cap.retrieve()
+                if ok_skip and skipped is not None and check_cut(skipped, t_rel):
+                    pending_cut = True
                 continue
             next_sample_t += sample_interval
             if next_sample_t <= t_rel:
@@ -193,18 +224,8 @@ class FaceFocusedFramer:
             num_samples += 1
             sample_timestamps.append(t_rel)
 
-            # Scene jump detection via 32-bin HSV color histogram correlation
-            hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-            hist = cv2.calcHist([hsv], [0, 1], None, [32, 32], [0, 180, 0, 256])
-            cv2.normalize(hist, hist, alpha=0, beta=1, norm_type=cv2.NORM_MINMAX)
-
-            is_scene_cut = False
-            if prev_hist is not None:
-                sim = cv2.compareHist(prev_hist, hist, cv2.HISTCMP_CORREL)
-                if sim < 0.45:  # Significant visual shift indicates camera/scene cut
-                    scene_cuts.append(t_rel)
-                    is_scene_cut = True
-            prev_hist = hist
+            is_scene_cut = check_cut(frame, t_rel) or pending_cut
+            pending_cut = False
 
             # Detect focal point
             focal_x = None
@@ -377,6 +398,14 @@ class FaceFocusedFramer:
         subject_conf = min(subject_detected_count / float(max(num_samples, 1)), 1.0)
         is_multi_subj = (multi_subject_count / float(max(num_samples, 1))) >= 0.30
 
+        fit_intervals = shot_fit_intervals(
+            sample_timestamps,
+            raw_focal_centers,
+            scene_cuts,
+            duration_seconds=min(float(duration_seconds), (sample_timestamps[-1] + 1.0 / effective_sample_fps)
+                                 if sample_timestamps else float(duration_seconds)),
+        )
+
         res: Dict[str, Any] = {
             "crop_w": crop_w,
             "crop_h": crop_h,
@@ -390,6 +419,9 @@ class FaceFocusedFramer:
             "is_dynamic_pan": is_dynamic_pan,
             "is_multi_subject": is_multi_subj,
             "recommended_layout": "split_screen" if is_multi_subj else ("active_speaker" if subject_conf >= 0.35 else "blur_background"),
+            # Clip-relative [start, end) spans of shots with no trackable subject
+            # (screenshots, charts, b-roll): render these as the full frame.
+            "fit_intervals": fit_intervals,
         }
         if trajectory_dict is not None:
             res["trajectory"] = trajectory_dict
@@ -417,7 +449,63 @@ class FaceFocusedFramer:
         }
 
 
+def shot_fit_intervals(
+    sample_timestamps: Sequence[float],
+    focal_centers: Sequence[Optional[float]],
+    scene_cuts: Sequence[float],
+    duration_seconds: float,
+    min_subject_ratio: float = 0.3,
+    min_shot_seconds: float = 0.4,
+) -> List[List[float]]:
+    """
+    Splits the clip at scene cuts and returns the spans whose shots rarely had a
+    face or person in them, merged into [start, end) intervals.
+
+    A shot shorter than ``min_shot_seconds`` keeps the previous shot's layout so
+    a one-frame flash does not flip the frame back and forth.
+    """
+    duration = float(duration_seconds)
+    if duration <= 0 or not sample_timestamps:
+        return []
+    bounds = sorted({0.0, *[float(c) for c in scene_cuts if 0.0 < float(c) < duration]})
+    bounds.append(duration)
+
+    ts = list(sample_timestamps)
+    shots: List[Tuple[float, float, Optional[bool]]] = []
+    j = 0
+    for a, b in zip(bounds, bounds[1:]):
+        hits = total = 0
+        while j < len(ts) and ts[j] < b:
+            if ts[j] >= a:
+                total += 1
+                hits += focal_centers[j] is not None
+            j += 1
+        fit: Optional[bool] = None
+        if total > 0 and (b - a) >= min_shot_seconds:
+            fit = (hits / total) < min_subject_ratio
+        shots.append((a, b, fit))
+
+    # Undecided (very short or unsampled) shots follow their neighbour.
+    decided = [f for _, _, f in shots if f is not None]
+    prev = decided[0] if decided else False
+    resolved: List[Tuple[float, float, bool]] = []
+    for a, b, f in shots:
+        prev = prev if f is None else f
+        resolved.append((a, b, prev))
+
+    intervals: List[List[float]] = []
+    for a, b, f in resolved:
+        if not f:
+            continue
+        if intervals and abs(intervals[-1][1] - a) < 1e-6:
+            intervals[-1][1] = b
+        else:
+            intervals.append([a, b])
+    return [[round(a, 3), round(b, 3)] for a, b in intervals]
+
+
 __all__ = [
+    "shot_fit_intervals",
     "FaceFocusedFramer",
     "TrajectoryConfig",
     "KinematicSegment",

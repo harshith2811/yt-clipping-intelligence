@@ -10,6 +10,7 @@ from typing import Optional, Dict, Any
 import os
 import re
 from .config import PodcastLayoutConfig
+from ..rendering.fonts import fontsdir_option
 
 
 def escape_libass_path(path: str) -> str:
@@ -65,7 +66,7 @@ def build_podcast_split_filtergraph(
     should_burn = config.burn_subtitles or getattr(config, "enable_cta", False)
     if subtitle_ass_path and should_burn and os.path.exists(subtitle_ass_path):
         sub_esc = escape_libass_path(subtitle_ass_path)
-        escaped_sub = f",subtitles='{sub_esc}'"
+        escaped_sub = f",subtitles='{sub_esc}'{fontsdir_option()}"
 
     # Sleek dividing line
     div_filter = ""
@@ -117,7 +118,7 @@ def build_podcast_closeup_filtergraph(
     should_burn = config.burn_subtitles or getattr(config, "enable_cta", False)
     if subtitle_ass_path and should_burn and os.path.exists(subtitle_ass_path):
         sub_esc = escape_libass_path(subtitle_ass_path)
-        escaped_sub = f",subtitles='{sub_esc}'"
+        escaped_sub = f",subtitles='{sub_esc}'{fontsdir_option()}"
 
     filtergraph = f"crop={crop_w}:{src_h}:{crop_x}:0,scale={w}:{h},setsar=1{escaped_sub}"
     return filtergraph

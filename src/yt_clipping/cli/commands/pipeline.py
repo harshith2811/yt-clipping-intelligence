@@ -140,6 +140,7 @@ def cmd_run(args: argparse.Namespace) -> None:
         outro_duration=outro_dur,
         outro_channel_name=outro_channel,
         enable_pacing_polish=enable_polish,
+        adaptive_layout=getattr(args, "adaptive_layout", True),
     )
 
     deadair_enabled = getattr(args, "enable_deadair_pruning", False)
@@ -294,6 +295,7 @@ def cmd_clip(args: argparse.Namespace) -> None:
         outro_duration=outro_dur,
         outro_channel_name=outro_channel,
         enable_pacing_polish=enable_polish,
+        adaptive_layout=getattr(args, "adaptive_layout", True),
     )
 
     deadair_enabled = getattr(args, "enable_deadair_pruning", False)
