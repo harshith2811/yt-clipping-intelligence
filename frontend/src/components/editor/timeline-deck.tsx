@@ -2,8 +2,6 @@
 
 import * as React from 'react';
 import {
-  Undo2,
-  Redo2,
   SkipBack,
   SkipForward,
   Play,
@@ -94,25 +92,8 @@ export function TimelineDeck({
     <Card className={cn('bg-card border border-border/80 shadow-md rounded-2xl flex flex-col overflow-hidden', className)}>
       {/* 1. Full-Width Editing Toolbar (Matching Target Mockup) */}
       <div className="py-2.5 px-4 border-b border-border/70 flex flex-wrap items-center justify-between gap-3 bg-card shrink-0">
-        {/* Left: Undo & Redo */}
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground cursor-pointer rounded-lg"
-            title="Undo"
-          >
-            <Undo2 className="w-4 h-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground cursor-pointer rounded-lg"
-            title="Redo"
-          >
-            <Redo2 className="w-4 h-4" />
-          </Button>
-        </div>
+        {/* Left spacer keeps the transport controls centred. */}
+        <div className="w-[72px]" aria-hidden="true" />
 
         {/* Center: Jump In, Prominent Blue Play/Pause, Jump Out */}
         <div className="flex items-center gap-2">

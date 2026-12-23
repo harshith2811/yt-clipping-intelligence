@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import List, Dict, Optional, Any
 import os
 import glob
+import logging
 import shutil
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -23,9 +24,12 @@ from ..state import (
     caption_synthesizer,
     flux_generator,
     STUDIO_SETTINGS,
+    save_persisted_studio_settings,
     _sanitize_clip_id,
     _assert_path_in_data_dir,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Clips"])
 
@@ -117,19 +121,33 @@ def api_get_clip(clip_id: str) -> Dict[str, Any]:
     return sidecar.to_dict()
 
 
+def _resolve_clip_file(clean_id: str):
+    """Returns (sidecar, media path or None) for a clip id, shared by media, poster and download."""
+    sidecar = project_store.get_clip_sidecar(clean_id)
+    if sidecar and sidecar.file_path and os.path.exists(sidecar.file_path):
+        return sidecar, sidecar.file_path
+    patterns = [
+        os.path.join(CLIPS_DIR, f"*{clean_id}*.mp4"),
+        os.path.join(project_store.projects_dir, "*", "clips", f"*{clean_id}*.mp4"),
+    ]
+    parts = clean_id.split("-")
+    if len(parts) >= 2 and parts[0] == "job":
+        patterns += [
+            os.path.join(CLIPS_DIR, f"*{parts[1]}*.mp4"),
+            os.path.join(project_store.projects_dir, "*", "clips", f"*{parts[1]}*.mp4"),
+        ]
+    for pattern in patterns:
+        matches = glob.glob(pattern)
+        if matches:
+            return sidecar, matches[0]
+    return sidecar, None
+
+
 @router.get("/api/v1/clips/{clip_id}/download")
 def api_download_clip(clip_id: str) -> FileResponse:
     """Downloads the finished Short video file."""
     clean_id = _sanitize_clip_id(clip_id)
-    sidecar = project_store.get_clip_sidecar(clean_id)
-    file_path = None
-    if sidecar and os.path.exists(sidecar.file_path):
-        file_path = sidecar.file_path
-    else:
-        # Fallback: check CLIPS_DIR directly for matching filename
-        matches = glob.glob(os.path.join(CLIPS_DIR, f"*{clean_id}*.mp4"))
-        if matches and os.path.exists(matches[0]):
-            file_path = matches[0]
+    _sidecar, file_path = _resolve_clip_file(clean_id)
 
     if not file_path or not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="Video file not found.")
@@ -142,27 +160,7 @@ def api_download_clip(clip_id: str) -> FileResponse:
 def api_stream_clip_media(clip_id: str, request: Request) -> Response:
     """Streams video with HTTP Range request support for seeking."""
     clean_id = _sanitize_clip_id(clip_id)
-    sidecar = project_store.get_clip_sidecar(clean_id)
-    file_path = sidecar.file_path if (sidecar and sidecar.file_path and os.path.exists(sidecar.file_path)) else None
-    if not file_path:
-        matches = glob.glob(os.path.join(CLIPS_DIR, f"*{clean_id}*.mp4"))
-        if matches:
-            file_path = matches[0]
-
-    if not file_path:
-        matches_proj = glob.glob(os.path.join(project_store.projects_dir, "*", "clips", f"*{clean_id}*.mp4"))
-        if matches_proj:
-            file_path = matches_proj[0]
-
-    if not file_path:
-        parts = clean_id.split("-")
-        if len(parts) >= 2 and parts[0] == "job":
-            vid = parts[1]
-            matches_vid = glob.glob(os.path.join(CLIPS_DIR, f"*{vid}*.mp4")) or glob.glob(
-                os.path.join(project_store.projects_dir, "*", "clips", f"*{vid}*.mp4")
-            )
-            if matches_vid:
-                file_path = matches_vid[0]
+    sidecar, file_path = _resolve_clip_file(clean_id)
 
     if not file_path or not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="Video file not found.")
@@ -181,44 +179,28 @@ def api_stream_clip_stream_alias(clip_id: str, request: Request) -> Response:
 def api_get_clip_poster(clip_id: str):
     """Returns a JPEG poster thumbnail for the clip, generating it if needed."""
     clean_id = _sanitize_clip_id(clip_id)
-    sidecar = project_store.get_clip_sidecar(clean_id)
-    file_path = sidecar.file_path if (sidecar and sidecar.file_path and os.path.exists(sidecar.file_path)) else None
-    if not file_path:
-        matches = glob.glob(os.path.join(CLIPS_DIR, f"*{clean_id}*.mp4"))
-        if matches:
-            file_path = matches[0]
-
-    if not file_path:
-        matches_proj = glob.glob(os.path.join(project_store.projects_dir, "*", "clips", f"*{clean_id}*.mp4"))
-        if matches_proj:
-            file_path = matches_proj[0]
-
-    if not file_path:
-        parts = clean_id.split("-")
-        if len(parts) >= 2 and parts[0] == "job":
-            vid = parts[1]
-            matches_vid = glob.glob(os.path.join(CLIPS_DIR, f"*{vid}*.mp4")) or glob.glob(
-                os.path.join(project_store.projects_dir, "*", "clips", f"*{vid}*.mp4")
-            )
-            if matches_vid:
-                file_path = matches_vid[0]
+    sidecar, file_path = _resolve_clip_file(clean_id)
 
     if not file_path or not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="Clip video not found.")
 
     poster_path = os.path.splitext(file_path)[0] + ".jpg"
     if not os.path.exists(poster_path):
-        try:
-            import subprocess
-            subprocess.run(
-                ["ffmpeg", "-y", "-ss", "00:00:01.5", "-i", file_path, "-vframes", "1", "-q:v", "2", poster_path],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=True,
-                timeout=5,
-            )
-        except Exception:
-            pass
+        import subprocess
+        # 1.5 s skips a fade-in; clips shorter than that fall back to the first frame.
+        for seek in ("00:00:01.5", "0"):
+            try:
+                subprocess.run(
+                    ["ffmpeg", "-y", "-ss", seek, "-i", file_path, "-vframes", "1", "-q:v", "2", poster_path],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=True,
+                    timeout=5,
+                )
+            except Exception:
+                pass
+            if os.path.exists(poster_path) and os.path.getsize(poster_path) > 0:
+                break
 
     if os.path.exists(poster_path):
         return FileResponse(poster_path, media_type="image/jpeg")
@@ -307,5 +289,25 @@ def api_update_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
     blocked_keys = {k for k in updates if any(s in k.lower() for s in ("api_key", "secret", "password", "token"))}
     if blocked_keys:
         raise HTTPException(status_code=400, detail="Secrets cannot be mutated via studio settings API.")
+    if "layout_mode" in updates and updates["layout_mode"] not in _STUDIO_LAYOUTS:
+        raise HTTPException(status_code=400, detail=f"Invalid layout_mode. Allowed: {', '.join(_STUDIO_LAYOUTS)}.")
+    if "subtitle_preset" in updates:
+        from ...rendering.captions import SubtitleGenerator
+
+        if updates["subtitle_preset"] not in SubtitleGenerator.STYLE_PRESETS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid subtitle_preset. Allowed: {', '.join(SubtitleGenerator.STYLE_PRESETS)}.",
+            )
+    for flag in ("gpu_acceleration", "enable_polish", "enable_outro"):
+        if flag in updates and not isinstance(updates[flag], bool):
+            raise HTTPException(status_code=400, detail=f"{flag} must be true or false.")
     STUDIO_SETTINGS.update(updates)
+    try:
+        save_persisted_studio_settings()
+    except OSError as exc:
+        logger.warning(f"Settings applied but not saved to disk: {exc}")
     return {"status": "saved", "settings": api_get_settings()}
+
+
+_STUDIO_LAYOUTS = ("auto", "active_speaker", "blur_background", "split_screen", "crop_center")

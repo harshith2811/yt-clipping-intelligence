@@ -155,11 +155,13 @@ export default function DashboardPage() {
   const regenerateMutation = useRegenerateCaptionMutation();
 
   const queryClient = useQueryClient();
-  const pollTimerRef = React.useRef<NodeJS.Timeout | null>(null);
+  // One timer per render being followed; several can run at once.
+  const renderTimersRef = React.useRef<ReturnType<typeof setInterval>[]>([]);
 
   React.useEffect(() => {
+    const timers = renderTimersRef.current;
     return () => {
-      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+      timers.forEach((t) => clearInterval(t));
     };
   }, []);
 
@@ -173,159 +175,116 @@ export default function DashboardPage() {
     setTimeout(() => setNotification(null), 4000);
   };
 
+  // Follows a backend render job until it really finishes, showing it in the header task tray.
+  // Completion comes only from the job record: older clips of the same video prove nothing.
+  const trackRenderJob = (taskId: string, jobId: string | undefined) => {
+    if (!jobId) {
+      useTaskStore.getState().updateTask(taskId, {
+        status: 'failed',
+        statusText: 'The server accepted the render but returned no job id to follow.',
+      });
+      return;
+    }
+    let consecutiveErrors = 0;
+    const timer = setInterval(async () => {
+      try {
+        const status = await discoveryApi.getJobStatus(jobId);
+        consecutiveErrors = 0;
+        const state = String(status?.status || '').toLowerCase();
+        if (state === 'completed') {
+          clearInterval(timer);
+          useTaskStore.getState().updateTask(taskId, {
+            progress: 100,
+            status: 'completed',
+            statusText: status.message || 'Rendering complete.',
+          });
+          queryClient.invalidateQueries({ queryKey: ['rendered-clips'] });
+          queryClient.invalidateQueries({ queryKey: ['projects'] });
+          showNotification('Render finished. Your Shorts are in the Studio Workspace.', 'success');
+          return;
+        }
+        if (state === 'failed' || state === 'cancelled') {
+          clearInterval(timer);
+          useTaskStore.getState().updateTask(taskId, {
+            status: 'failed',
+            statusText: status.error || status.message || `Render ${state}.`,
+          });
+          showNotification(`Render ${state}: ${status.error || status.message || 'see Processing Pipeline'}`, 'info');
+          return;
+        }
+        useTaskStore.getState().updateTask(taskId, {
+          progress: typeof status?.progress === 'number' ? Math.max(5, Math.min(99, status.progress)) : 25,
+          statusText: status?.message || 'Rendering…',
+        });
+      } catch {
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 10) {
+          clearInterval(timer);
+          useTaskStore.getState().updateTask(taskId, {
+            status: 'failed',
+            statusText: 'Lost contact with the server; the render may still finish. Check Processing Pipeline.',
+          });
+        }
+      }
+    }, 3000);
+    renderTimersRef.current.push(timer);
+  };
+
+  const startRenderTask = (taskId: string, title: string, targetName: string) => {
+    useTaskStore.getState().startTask({
+      id: taskId,
+      type: 'render',
+      title,
+      targetName,
+      statusText: 'Submitting render job…',
+      progress: 5,
+      status: 'running',
+      isMinimized: true,
+    });
+  };
+
   // Global Render action from top MetadataCard
   const handleGlobalRender = () => {
     const targetVideo = activeAnalysisVideoId || currentVideoId || '';
     if (!targetVideo) return;
 
     const taskId = `render-${targetVideo.replace(/[^a-zA-Z0-9]/g, '') || 'job'}-${Date.now()}`;
-    const videoTitle = metadata?.title || targetVideo;
+    startRenderTask(taskId, 'Rendering 9:16 Shorts', metadata?.title || targetVideo);
 
-    // Start background-capable task in global store
-    useTaskStore.getState().startTask({
-      id: taskId,
-      type: 'render',
-      title: 'Synthesizing 9:16 Shorts',
-      targetName: videoTitle,
-      statusText: 'Submitting render pipeline task to NVENC GPU engine...',
-      progress: 10,
-      status: 'running',
-      isMinimized: false,
-    });
-
-    const solidClipsCount = preview?.solid_clips?.length || preview?.candidates?.length || 5;
-    const maxClipsToRender = Math.max(solidClipsCount, 8);
+    // Render the highlights the analysis picked (the backend caps this at its own limit).
+    const pickedCount = preview?.solid_clips?.length || preview?.candidates?.length || 3;
 
     renderMutation.mutate(
       {
         video_id_or_url: targetVideo,
-        max_clips: maxClipsToRender,
+        max_clips: Math.min(10, Math.max(1, pickedCount)),
       },
       {
-        onSuccess: (data) => {
-          const jobId = data?.job_id || data?.task_id;
-          useTaskStore.getState().updateTask(taskId, {
-            progress: 25,
-            statusText: 'Task dispatched. Tracking face coordinates & acoustic peaks...',
-          });
-
-          if (!jobId) {
-            setTimeout(() => {
-              useTaskStore.getState().updateTask(taskId, {
-                progress: 100,
-                status: 'completed',
-                statusText: 'Clips rendered and transferred to Studio!',
-              });
-              queryClient.invalidateQueries({ queryKey: ['rendered-clips'] });
-              const currentTask = useTaskStore.getState().tasks[taskId];
-              if (currentTask && !currentTask.isMinimized) {
-                useTaskStore.getState().dismissTask(taskId);
-                setActiveTab('studio');
-              }
-              showNotification('Clips rendered and transferred to Studio!', 'success');
-            }, 2000);
-            return;
-          }
-
-          let elapsedSec = 0;
-          let consecutiveErrors = 0;
-          if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-
-          pollTimerRef.current = setInterval(async () => {
-            elapsedSec += 1.5;
-            try {
-              const status = await discoveryApi.getJobStatus(jobId);
-              consecutiveErrors = 0;
-              if (status) {
-                const prog = typeof status.progress === 'number' ? status.progress : 0;
-                useTaskStore.getState().updateTask(taskId, {
-                  progress: prog,
-                  statusText: status.message || 'Processing with NVENC GPU',
-                });
-
-                if (status.status === 'completed' || status.status === 'COMPLETED' || (status.progress && status.progress >= 100)) {
-                  if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-                  useTaskStore.getState().updateTask(taskId, {
-                    progress: 100,
-                    status: 'completed',
-                    statusText: 'Rendering complete! Generated Shorts ready in Studio.',
-                  });
-                  queryClient.invalidateQueries({ queryKey: ['rendered-clips'] });
-                  queryClient.invalidateQueries({ queryKey: ['preview'] });
-                  setTimeout(() => {
-                    const currentTask = useTaskStore.getState().tasks[taskId];
-                    if (currentTask && !currentTask.isMinimized) {
-                      useTaskStore.getState().dismissTask(taskId);
-                      setActiveTab('studio');
-                    }
-                    showNotification('All Shorts successfully rendered! Previewing in Studio Workspace.', 'success');
-                  }, 800);
-                  return;
-                }
-
-                if (status.status === 'failed' || status.status === 'FAILED') {
-                  if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-                  useTaskStore.getState().updateTask(taskId, {
-                    status: 'failed',
-                    statusText: status.error || status.message || 'Pipeline finished',
-                  });
-                  showNotification(`Render notice: ${status.error || status.message || 'Pipeline finished'}`, 'info');
-                  return;
-                }
-              }
-
-              // After 10s, check if clips are already recorded in project store or disk (fast cache hit)
-              if (elapsedSec >= 10) {
-                const projClips = await discoveryApi.getClips(`proj_${targetVideo}`);
-                const clips =
-                  projClips && projClips.length > 0
-                    ? projClips
-                    : (await discoveryApi.getClips()).filter(
-                        (c: any) =>
-                          c.video_id === targetVideo ||
-                          c.project_id?.includes(targetVideo) ||
-                          c.filename?.includes(targetVideo)
-                      );
-                if (clips && clips.length > 0) {
-                  if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-                  useTaskStore.getState().updateTask(taskId, {
-                    progress: 100,
-                    status: 'completed',
-                    statusText: 'Rendered clips verified! Transferring to Studio...',
-                  });
-                  queryClient.invalidateQueries({ queryKey: ['rendered-clips'] });
-                  setTimeout(() => {
-                    const currentTask = useTaskStore.getState().tasks[taskId];
-                    if (currentTask && !currentTask.isMinimized) {
-                      useTaskStore.getState().dismissTask(taskId);
-                      setActiveTab('studio');
-                    }
-                    showNotification('Clips rendered and loaded into Studio Workspace!', 'success');
-                  }, 600);
-                }
-              }
-            } catch {
-              consecutiveErrors += 1;
-              if (consecutiveErrors >= 5 || elapsedSec > 180) {
-                if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-                useTaskStore.getState().updateTask(taskId, {
-                  status: 'failed',
-                  statusText: 'Job polling paused. Check Pipeline Telemetry.',
-                });
-              }
-            }
-          }, 1500);
-        },
+        onSuccess: (data) => trackRenderJob(taskId, data?.job_id || data?.task_id),
         onError: (err: any) => {
           useTaskStore.getState().updateTask(taskId, {
             status: 'failed',
             statusText: err.message || 'Could not reach server',
           });
-          showNotification(`Render dispatch error: ${err.message || 'Could not reach server'}`, 'info');
+          showNotification(`Render could not start: ${err.message || 'could not reach server'}`, 'info');
         },
       }
     );
   };
+
+  // History is recorded on submit, before metadata arrives: fill in the real title once it does.
+  React.useEffect(() => {
+    if (!metadata?.title || !activeAnalysisVideoId) return;
+    const entry = useDiscoveryStore.getState().recentHistory.find((h) => h.videoId === activeAnalysisVideoId);
+    if (entry && entry.title !== metadata.title) {
+      addRecentHistory({
+        ...entry,
+        title: metadata.title,
+        channel: metadata.channel_title || entry.channel,
+        thumbnail: metadata.thumbnail_url || entry.thumbnail,
+      });
+    }
+  }, [metadata, activeAnalysisVideoId, addRecentHistory]);
 
   // Sync active video ID
   const handleAnalyze = (videoId: string, rawUrl: string) => {
@@ -373,20 +332,31 @@ export default function DashboardPage() {
   const handleRenderHighlight = (candidate: CandidateHighlight | HighlightCandidate) => {
     const candId = candidate.candidate_id || 'cand-0';
     setRenderingCandidateId(candId);
+    const taskId = `render-${candId.replace(/[^a-zA-Z0-9]/g, '')}-${Date.now()}`;
+    startRenderTask(
+      taskId,
+      'Rendering 1 Short',
+      candidate.hook_title || `${Math.round(candidate.start_seconds)}s–${Math.round(candidate.end_seconds)}s`
+    );
 
     renderMutation.mutate(
       {
         video_id_or_url: activeAnalysisVideoId || '',
         max_clips: 1,
+        // Render the moment the user clicked, not whatever the pipeline ranks first.
+        start_seconds: candidate.start_seconds,
+        end_seconds: candidate.end_seconds,
       },
       {
         onSuccess: (data) => {
           setRenderingCandidateId(null);
-          showNotification(`Render job queued successfully (Task ID: ${data.task_id || data.job_id})`);
+          showNotification('Render started. Follow it in the task tray at the top right.');
+          trackRenderJob(taskId, data?.job_id || data?.task_id);
         },
-        onError: () => {
+        onError: (err: any) => {
           setRenderingCandidateId(null);
-          showNotification('Render job dispatch failed. Verify server is reachable.', 'info');
+          useTaskStore.getState().updateTask(taskId, { status: 'failed', statusText: err?.message || 'server unreachable' });
+          showNotification(`Render could not start: ${err?.message || 'server unreachable'}`, 'info');
         },
       }
     );
@@ -402,9 +372,14 @@ export default function DashboardPage() {
         setRegeneratingCandidateId(null);
         showNotification('AI caption package successfully regenerated');
       },
-      onError: () => {
+      onError: (err: any) => {
         setRegeneratingCandidateId(null);
-        showNotification('Caption regeneration request processed', 'info');
+        showNotification(
+          err?.status === 404
+            ? 'Render this highlight first: captions are regenerated for rendered clips.'
+            : `Caption regeneration failed: ${err?.message || 'server unreachable'}`,
+          'info'
+        );
       },
     });
   };

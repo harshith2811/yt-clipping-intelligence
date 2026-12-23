@@ -57,7 +57,7 @@ export function CommandSearchTrigger({ className }: { className?: string }) {
 
 export function CommandSearchDialog() {
   const { commandSearchOpen, setCommandSearchOpen, setActiveTab, openModal } = useUiStore();
-  const { workspaces, setWorkspace, setTenantKey, setApiKey } = useWorkspaceStore();
+  const { workspaces, setWorkspace, setTenantKey } = useWorkspaceStore();
   const { resolvedTheme, setTheme } = useTheme();
 
   const [query, setQuery] = React.useState('');
@@ -177,15 +177,12 @@ export function CommandSearchDialog() {
         action: () => {
           setWorkspace(ws.id);
           setTenantKey(ws.id);
-          if (ws.apiKey) {
-            setApiKey(ws.apiKey);
-          }
         },
       });
     });
 
     return items;
-  }, [workspaces, resolvedTheme, setActiveTab, setWorkspace, setTenantKey, setApiKey, setTheme, openModal]);
+  }, [workspaces, resolvedTheme, setActiveTab, setWorkspace, setTenantKey, setTheme, openModal]);
 
   const filteredCommands = React.useMemo(() => {
     if (!query.trim()) return commands;

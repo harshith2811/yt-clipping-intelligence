@@ -38,6 +38,7 @@ from ..state import (
     job_manager,
     video_editor,
     active_render_jobs,
+    STUDIO_SETTINGS,
     get_active_compliance_profile,
     _prune_active_render_jobs,
     _sanitize_clip_id,
@@ -405,12 +406,19 @@ def _render_video_pipeline(
         profile=get_active_compliance_profile(),
     )
 
+    def _setting(key: str, studio_key: str, fallback: Any) -> Any:
+        # A value the caller left out (or sent as null) falls back to the Settings page choice.
+        value = config.get(key)
+        if value is None:
+            value = STUDIO_SETTINGS.get(studio_key)
+        return fallback if value is None else value
+
     max_clips = config.get("max_clips", 5)
-    layout = config.get("layout", "active_speaker")
-    subtitle_preset = config.get("subtitle_preset", "hormozi")
-    enable_outro = config.get("enable_outro", True)
-    enable_polish = config.get("enable_polish", True)
-    gpu = config.get("gpu", True)
+    layout = _setting("layout", "layout_mode", "active_speaker")
+    subtitle_preset = _setting("subtitle_preset", "subtitle_preset", "hormozi")
+    enable_outro = _setting("enable_outro", "enable_outro", True)
+    enable_polish = _setting("enable_polish", "enable_polish", True)
+    gpu = _setting("gpu", "gpu_acceleration", True)
     outro_channel = config.get("outro_channel_name") or (video_info.channel_title if video_info else None)
 
     if progress_cb:
@@ -428,11 +436,15 @@ def _render_video_pipeline(
         enable_pacing_polish=enable_polish,
     )
 
+    window = None
+    if config.get("start_seconds") is not None and config.get("end_seconds") is not None:
+        window = (float(config["start_seconds"]), float(config["end_seconds"]))
     completed_jobs = pipeline.process_video_multi(
         video_id=video_id,
-        max_clips=max_clips,
+        max_clips=1 if window else max_clips,
         profile=profile,
         dry_run=True,
+        candidate_window=window,
     )
 
     if progress_cb:
@@ -525,7 +537,9 @@ def _run_render_worker(task_id: str, req: RenderRequest, video_id: str) -> None:
     try:
         cfg = req.model_dump() if hasattr(req, "model_dump") else req.dict()
         res_mgr = ResourceManager.get_instance()
-        use_gpu = cfg.get("gpu", True)
+        use_gpu = cfg.get("gpu")
+        if use_gpu is None:
+            use_gpu = STUDIO_SETTINGS.get("gpu_acceleration", True)
         slot_ctx = res_mgr.acquire_gpu_slot(timeout=300.0) if use_gpu else res_mgr.acquire_cpu_slot(timeout=300.0)
         server_mod = sys.modules.get("yt_clipping.web.server")
         pipeline_fn = getattr(server_mod, "_render_video_pipeline", _render_video_pipeline) if server_mod else _render_video_pipeline
@@ -580,6 +594,10 @@ def api_render(req: RenderRequest, bg_tasks: BackgroundTasks) -> Dict[str, Any]:
         video_id, _ = normalize_youtube_url(req.video_id_or_url)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Invalid YouTube video ID or URL: {e}")
+    if (req.start_seconds is None) != (req.end_seconds is None):
+        raise HTTPException(status_code=400, detail="start_seconds and end_seconds must be given together.")
+    if req.start_seconds is not None and req.end_seconds <= req.start_seconds:
+        raise HTTPException(status_code=400, detail="end_seconds must be after start_seconds.")
 
     policy = LocalRightsPolicy(os.path.join(DATA_DIR, "rights_ledger.json"), db_path=DB_PATH)
     try:
@@ -698,6 +716,14 @@ async def api_stream_job_events(job_id: str):
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
+_SOURCE_CLIPS_CACHE: Dict[str, Any] = {}
+
+
+def _transcript_mtime(video_id: str) -> float:
+    matches = glob.glob(os.path.join(DATA_DIR, "transcripts", f"*{video_id}*.json"))
+    return max((os.path.getmtime(m) for m in matches), default=0.0)
+
+
 @router.get("/api/v1/source/{video_id}")
 def api_get_source_info(video_id: str) -> Dict[str, Any]:
     """Retrieves full source video information, playable asset URL, duration, and AI highlight markers."""
@@ -745,27 +771,34 @@ def api_get_source_info(video_id: str) -> Dict[str, Any]:
     except Exception:
         pass
 
-    # Load solid clips candidates if available in cache or preview
+    # Candidate detection over a long transcript takes seconds, and the editor asks for this
+    # on every open: reuse the result until the transcript changes.
     solid_clips = []
-    try:
-        pipeline = build_pipeline(output_dir=CLIPS_DIR, min_duration=15, max_duration=60)
-        cands = pipeline.get_candidates(video_id=clean_id, min_duration=15, max_duration=60)
-        decider = SolidShortsDecider()
-        decision = decider.decide(candidates=cands, duration_seconds=duration or 300.0)
-        solid_clips = [
-            {
-                "start_seconds": c.start_seconds,
-                "end_seconds": c.end_seconds,
-                "duration": round(c.duration_seconds, 1),
-                "score": round(c.score, 1),
-                "title": c.hook_title,
-                "hook_type": getattr(c, "hook_type", "AI Hook"),
-                "hook_sentence": getattr(c, "hook_sentence", ""),
-            }
-            for c in decision.selected_candidates
-        ]
-    except Exception as e:
-        logger.warning(f"Failed to extract candidates for source info {clean_id}: {e}")
+    cache_key = (clean_id, _transcript_mtime(clean_id), round(duration or 300.0, 1))
+    cached = _SOURCE_CLIPS_CACHE.get(clean_id)
+    if cached and cached[0] == cache_key:
+        solid_clips = cached[1]
+    else:
+        try:
+            pipeline = build_pipeline(output_dir=CLIPS_DIR, min_duration=15, max_duration=60)
+            cands = pipeline.get_candidates(video_id=clean_id, min_duration=15, max_duration=60)
+            decider = SolidShortsDecider()
+            decision = decider.decide(candidates=cands, duration_seconds=duration or 300.0)
+            solid_clips = [
+                {
+                    "start_seconds": c.start_seconds,
+                    "end_seconds": c.end_seconds,
+                    "duration": round(c.duration_seconds, 1),
+                    "score": round(c.score, 1),
+                    "title": c.hook_title,
+                    "hook_type": getattr(c, "hook_type", "AI Hook"),
+                    "hook_sentence": getattr(c, "hook_sentence", ""),
+                }
+                for c in decision.selected_candidates
+            ]
+            _SOURCE_CLIPS_CACHE[clean_id] = (cache_key, solid_clips)
+        except Exception as e:
+            logger.warning(f"Failed to extract candidates for source info {clean_id}: {e}")
 
     # Check transcript presence
     transcript_file = os.path.join(DATA_DIR, "transcripts", f"{clean_id}.json")

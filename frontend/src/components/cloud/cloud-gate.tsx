@@ -53,8 +53,9 @@ export function CloudGate({ children }: { children: (ctx: CloudContext) => React
 
   if (!cloudConfigured) {
     return (
-      <Notice title="Cloud control plane not configured">
-        Set NEXT_PUBLIC_CLOUD_API_URL, NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY, then rebuild the studio.
+      <Notice title="Cloud workspace not connected">
+        This studio runs locally, so remote compute nodes, the shared job queue and publish review are off. To use them,
+        set NEXT_PUBLIC_CLOUD_API_URL, NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY and rebuild the studio.
       </Notice>
     );
   }

@@ -257,8 +257,23 @@ class ProjectStore:
         start_s = round(sidecar.start_seconds)
         end_s = round(sidecar.end_seconds)
 
-        existing_clips = len(glob.glob(os.path.join(clips_dir, "*.json"))) + 1
-        descriptive_base = f"{existing_clips:02d}_{clean_hook}_{start_s}s_{end_s}s"
+        # Re-saving a clip (caption regeneration, edits) must update its sidecar in place: a new
+        # numbered sidecar would duplicate the clip and its media, and listings could pick the stale one.
+        descriptive_base = None
+        for existing in sorted(glob.glob(os.path.join(clips_dir, "*.json"))):
+            name = os.path.basename(existing)
+            if name.startswith("clip_"):
+                continue  # clip_<id>.json is the lookup mirror, rewritten below
+            try:
+                with open(existing, "r", encoding="utf-8") as f:
+                    if json.load(f).get("clip_id") == sidecar.clip_id:
+                        descriptive_base = os.path.splitext(name)[0]
+                        break
+            except Exception:
+                continue
+        if descriptive_base is None:
+            existing_clips = len(glob.glob(os.path.join(clips_dir, "*.json"))) + 1
+            descriptive_base = f"{existing_clips:02d}_{clean_hook}_{start_s}s_{end_s}s"
 
         # If source MP4 exists, ensure it is copied/linked inside project clips directory
         if sidecar.file_path and os.path.exists(sidecar.file_path):
@@ -299,6 +314,47 @@ class ProjectStore:
 
         return sidecar_path
 
+    def _relocate_media(self, record: ClipSidecarRecord, sidecar_file: str) -> None:
+        """Points ``record.file_path`` at the clip's media when the stored absolute path is gone.
+
+        Sidecars store absolute paths, so moving the data folder (another drive, another
+        machine, a container) would hide every clip. The media sits next to its sidecar, or
+        in rendered_clips under its original name.
+        """
+        if record.file_path and os.path.exists(record.file_path) and os.path.getsize(record.file_path) > 0:
+            return
+        # Split on both separators: a Windows path read on Linux has no os.sep in it.
+        stored_name = re.split(r"[\\/]", record.file_path or "")[-1]
+        sidecar_dir = os.path.dirname(sidecar_file)
+        stem = os.path.splitext(os.path.basename(sidecar_file))[0]
+        candidates = []
+        if stored_name:
+            candidates += [os.path.join(sidecar_dir, stored_name), os.path.join(self.rendered_clips_dir, stored_name)]
+        candidates.append(os.path.join(sidecar_dir, f"{stem}.mp4"))
+        for cand in candidates:
+            if os.path.exists(cand) and os.path.getsize(cand) > 0:
+                record.file_path = cand
+                return
+        # The clip_<id>.json mirror is named after the clip id, not the media file: find the
+        # sibling sidecar for the same clip whose media is beside it.
+        for sibling in glob.glob(os.path.join(sidecar_dir, "*.json")):
+            mp4 = os.path.splitext(sibling)[0] + ".mp4"
+            if os.path.abspath(sibling) == os.path.abspath(sidecar_file) or not os.path.exists(mp4):
+                continue
+            try:
+                with open(sibling, "r", encoding="utf-8") as f:
+                    if json.load(f).get("clip_id") == record.clip_id and os.path.getsize(mp4) > 0:
+                        record.file_path = mp4
+                        return
+            except Exception:
+                continue
+
+    def _load_sidecar(self, sidecar_file: str) -> ClipSidecarRecord:
+        with open(sidecar_file, "r", encoding="utf-8") as f:
+            record = ClipSidecarRecord.from_dict(json.load(f))
+        self._relocate_media(record, sidecar_file)
+        return record
+
     def get_clip_sidecar(self, clip_id: str) -> Optional[ClipSidecarRecord]:
         """Retrieves clip sidecar by clip_id with robust fallback patterns."""
         base_cid = clip_id[5:] if clip_id.startswith("clip_") else clip_id
@@ -314,8 +370,7 @@ class ProjectStore:
             matches = glob.glob(pattern)
             if matches:
                 try:
-                    with open(matches[0], "r", encoding="utf-8") as f:
-                        return ClipSidecarRecord.from_dict(json.load(f))
+                    return self._load_sidecar(matches[0])
                 except Exception as e:
                     logger.warning(f"Corrupted sidecar {matches[0]}: {e}")
 
@@ -328,8 +383,7 @@ class ProjectStore:
             mirror_matches = glob.glob(mp)
             if mirror_matches:
                 try:
-                    with open(mirror_matches[0], "r", encoding="utf-8") as f:
-                        return ClipSidecarRecord.from_dict(json.load(f))
+                    return self._load_sidecar(mirror_matches[0])
                 except Exception as e:
                     logger.warning(f"Corrupted mirror sidecar {mirror_matches[0]}: {e}")
 
@@ -342,8 +396,8 @@ class ProjectStore:
                 with open(sp, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     sid = data.get("clip_id")
-                    if sid and (sid == clip_id or sid == base_cid):
-                        return ClipSidecarRecord.from_dict(data)
+                if sid and (sid == clip_id or sid == base_cid):
+                    return self._load_sidecar(sp)
             except Exception:
                 continue
 
@@ -353,8 +407,8 @@ class ProjectStore:
                 with open(sp, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     sid = data.get("clip_id", "")
-                    if sid and (base_cid in sid or sid in base_cid):
-                        return ClipSidecarRecord.from_dict(data)
+                if sid and (base_cid in sid or sid in base_cid):
+                    return self._load_sidecar(sp)
             except Exception:
                 continue
 
@@ -387,17 +441,9 @@ class ProjectStore:
 
         for s_file in set(sidecar_files):
             try:
-                with open(s_file, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                record = ClipSidecarRecord.from_dict(data)
-                # Check media existence on disk
+                record = self._load_sidecar(s_file)
                 if not os.path.exists(record.file_path) or os.path.getsize(record.file_path) == 0:
-                    # Check if present in rendered_clips_dir
-                    alt_path = os.path.join(self.rendered_clips_dir, os.path.basename(record.file_path))
-                    if os.path.exists(alt_path) and os.path.getsize(alt_path) > 0:
-                        record.file_path = alt_path
-                    else:
-                        record.status = "MISSING_MEDIA"
+                    record.status = "MISSING_MEDIA"
                 seen_clips[record.clip_id] = record
             except Exception as e:
                 logger.warning(f"Error reading sidecar {s_file}: {e}")
@@ -415,9 +461,10 @@ class ProjectStore:
                     json_path = os.path.join(self.rendered_clips_dir, f"{base_name}.json")
                     if os.path.exists(json_path):
                         try:
-                            with open(json_path, "r", encoding="utf-8") as f:
-                                data = json.load(f)
-                            seen_clips[cid] = ClipSidecarRecord.from_dict(data)
+                            legacy = self._load_sidecar(json_path)
+                            if not os.path.exists(legacy.file_path):
+                                legacy.file_path = mp4_file
+                            seen_clips[cid] = legacy
                             continue
                         except Exception:
                             pass

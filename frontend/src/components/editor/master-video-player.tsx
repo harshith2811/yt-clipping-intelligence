@@ -21,6 +21,8 @@ export interface MasterVideoPlayerProps {
   cropStageRef: React.RefObject<HTMLDivElement | null>;
   sourceVideoRef: React.RefObject<HTMLVideoElement | null>;
   resolvedSourceUrl: string | null;
+  /** True while /api/v1/source is still answering; false means there is no playable media. */
+  isSourceLoading?: boolean;
   metadata: any;
   layoutMode: 'crop' | 'blur_background';
   cropCenterX: number;
@@ -53,6 +55,7 @@ export function MasterVideoPlayer({
   cropStageRef,
   sourceVideoRef,
   resolvedSourceUrl,
+  isSourceLoading = false,
   metadata,
   layoutMode,
   cropCenterX,
@@ -130,8 +133,12 @@ export function MasterVideoPlayer({
           />
         ) : (
           <div className="text-center p-6 text-muted-foreground flex flex-col items-center gap-2">
-            <Film className="w-10 h-10 opacity-40 animate-pulse" />
-            <p className="text-xs font-medium">Connecting to master high-resolution stream...</p>
+            <Film className={cn('w-10 h-10 opacity-40', isSourceLoading && 'animate-pulse')} />
+            <p className="text-xs font-medium">
+              {isSourceLoading
+                ? 'Loading source video…'
+                : 'Source video not downloaded yet. Render a highlight from Discovery to download it.'}
+            </p>
           </div>
         )}
 

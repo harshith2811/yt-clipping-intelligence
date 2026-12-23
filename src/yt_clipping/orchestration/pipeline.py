@@ -818,10 +818,14 @@ class ClippingPipeline:
         enable_deadair_pruning: bool = False,
         enable_broll: bool = False,
         broll_assets_dir: Optional[str] = None,
+        candidate_window: Optional[Tuple[float, float]] = None,
     ) -> List[ClipJob]:
         """
         Extracts, ranks, and renders up to max_clips distinct, non-overlapping
         viral moments from a single source video.
+
+        ``candidate_window`` (start, end) renders only the scored candidate that best
+        overlaps that window: the moment the user picked in the studio, not the top-ranked one.
         """
         render_profile = profile or RenderProfile()
         manifest = self._assert_rights_valid(video_id, stage="batch_render_preflight")
@@ -883,6 +887,8 @@ class ClippingPipeline:
         target_clips = decision.selected_candidates
         if not target_clips and scored_candidates:
             target_clips = [scored_candidates[0]]
+        if candidate_window is not None:
+            target_clips = [_best_window_match(scored_candidates, candidate_window)]
 
         completed_jobs: List[ClipJob] = []
         for idx, cand in enumerate(target_clips, 1):
@@ -994,3 +1000,24 @@ __all__ = [
     "remap_transcript_for_keep_intervals",
     "apply_pacing_polish",
 ]
+
+
+def _best_window_match(candidates: List[Any], window: Tuple[float, float]) -> Any:
+    """Returns the candidate with the highest overlap (IoU) with ``window``.
+
+    Raises when nothing overlaps at least half: rendering a different moment than the one
+    the user picked would be worse than failing.
+    """
+    w_start, w_end = float(window[0]), float(window[1])
+    best, best_iou = None, 0.0
+    for cand in candidates:
+        inter = max(0.0, min(cand.end_seconds, w_end) - max(cand.start_seconds, w_start))
+        union = max(cand.end_seconds, w_end) - min(cand.start_seconds, w_start)
+        iou = inter / union if union > 0 else 0.0
+        if iou > best_iou:
+            best, best_iou = cand, iou
+    if best is None or best_iou < 0.5:
+        raise RuntimeError(
+            f"No detected highlight matches {w_start:.1f}-{w_end:.1f}s any more; re-run the analysis."
+        )
+    return best

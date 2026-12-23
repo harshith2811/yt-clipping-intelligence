@@ -262,6 +262,7 @@ app = FastAPI(
     openapi_url="/api/openapi.json",
 )
 
+_STUDIO_ONLY_EXTERNAL_PATHS = {"/api/v1/external/ai-video/tenants", "/api/v1/external/ai-video/jobs"}
 _PUBLIC_UNAUTH_PATHS = frozenset({
     "/",
     "/studio",
@@ -305,7 +306,12 @@ async def enforce_studio_auth(request: Request, call_next):
         or path.startswith("/api/docs")
         or path.startswith("/api/openapi.json")
         or path.startswith("/api/redoc")
-        or path.startswith("/api/v1/external/ai-video/")
+        or (
+            # Tenant-facing endpoints check the tenant's own key. The studio's listings of
+            # every tenant and every job are not tenant-facing and need studio auth.
+            path.startswith("/api/v1/external/ai-video/")
+            and path not in _STUDIO_ONLY_EXTERNAL_PATHS
+        )
         or path == "/api/v1/webhooks/omnipost"
         or request.method == "OPTIONS"
     ):
@@ -363,7 +369,19 @@ app.add_middleware(
     allow_origins=CORS_ALLOWED_ORIGINS,
     allow_credentials=bool(CORS_ALLOWED_ORIGINS),
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-API-Key", "Range"],
+    # The studio client sends workspace and tenant headers on every request; a cross-origin
+    # deployment fails preflight unless they are allowed here.
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "X-API-Key",
+        "Range",
+        "X-Workspace-Id",
+        "X-User-Id",
+        "X-User-Role",
+        "X-Tenant-Id",
+        "X-Tenant-Key",
+    ],
 )
 
 # Static mounts

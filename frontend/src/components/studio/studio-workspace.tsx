@@ -15,6 +15,7 @@ import { usePlaybackStore } from '@/lib/store/playback-store';
 import { useUiStore } from '@/lib/store/ui-store';
 import {
   useRenderedClips,
+  useSourceVideoInfo,
   useVideoPreview,
   useSourceTranscript,
   useRenderCandidateMutation,
@@ -41,6 +42,8 @@ interface ClipData {
   duration: number;
   score: number | null;
   videoUrl?: string;
+  /** True when videoUrl is the full source video (an unrendered candidate), not a finished Short. */
+  isSourcePreview?: boolean;
   posterUrl?: string;
   startTime: number;
   endTime: number;
@@ -72,7 +75,7 @@ export function StudioWorkspace() {
   });
 
   // Effective video id with automatic fallback to latest available project
-  const defaultVideoId = projects.find((p: any) => p.video_id)?.video_id || 'hdMszZ2ah5Q';
+  const defaultVideoId = projects.find((p: any) => p.video_id)?.video_id || '';
   const activeVideoId = currentVideoId || currentVideo?.videoId || defaultVideoId;
 
   // Sync default video ID if not set
@@ -84,6 +87,9 @@ export function StudioWorkspace() {
 
   // Fetch real rendered clips from backend database/storage
   const { data: renderedClips, isLoading: isClipsLoading, refetch: refetchClips } = useRenderedClips(activeVideoId);
+  // Candidates preview the downloaded source; without one there is nothing local to play yet.
+  const { data: sourceInfo } = useSourceVideoInfo(activeVideoId);
+  const sourceUrl: string | undefined = sourceInfo?.source_url || undefined;
 
   // Fetch preview candidate highlights if a video is active
   const { data: previewData, isLoading: isPreviewLoading } = useVideoPreview(
@@ -165,7 +171,8 @@ export function StudioWorkspace() {
           title: cand.hook_title || cand.title || `Viral Cut #${idx + 1}`,
           duration: dur,
           score: compositeScore,
-          videoUrl: `/assets/${activeVideoId}.mp4`,
+          videoUrl: sourceUrl,
+          isSourcePreview: true,
           posterUrl: previewData?.metadata?.thumbnail_url || previewData?.source_metadata?.thumbnail_url || undefined,
           startTime: start,
           endTime: end,
@@ -202,7 +209,7 @@ export function StudioWorkspace() {
 
     // 3. Honest empty list if no clips exist
     return [];
-  }, [renderedClips, previewData, activeVideoId]);
+  }, [renderedClips, previewData, sourceUrl]);
 
   const [selectedClipId, setSelectedClipId] = React.useState<string>('');
 
@@ -366,7 +373,7 @@ export function StudioWorkspace() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {activeClip && activeClip.videoUrl && !activeClip.videoUrl.includes('/assets/') ? (
+            {activeClip && activeClip.videoUrl && !activeClip.isSourcePreview ? (
               <div className="flex items-center gap-2">
                 <Badge variant="success" className="text-xs flex items-center gap-1">
                   <CheckCircle2 className="w-3.5 h-3.5" />
@@ -446,7 +453,7 @@ export function StudioWorkspace() {
           <Card className="w-full bg-card/70 backdrop-blur-xs border-border/80 p-4 sm:p-5 tactile-panel flex flex-col items-center">
             <PhonePlayer
               clipTitle={`${videoTitle} - ${activeClip.title}`}
-              videoUrl={activeClip.videoUrl || (activeVideoId ? `/assets/${activeVideoId}.mp4` : undefined)}
+              videoUrl={activeClip.videoUrl}
               posterUrl={activeClip.posterUrl || videoThumbnail}
               duration={activeClip.duration}
               startTime={activeClip.startTime}
@@ -459,7 +466,7 @@ export function StudioWorkspace() {
               onLayoutChange={(l) => setStudioLayout(l as any)}
               onCaptionStyleChange={setStudioSubtitleStyle}
               transcript={transcript}
-              isRendered={Boolean(activeClip.videoUrl && !activeClip.videoUrl.includes('/assets/'))}
+              isRendered={Boolean(activeClip.videoUrl && !activeClip.isSourcePreview)}
             />
           </Card>
         </div>

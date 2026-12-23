@@ -31,12 +31,15 @@ class BatchStartRequest(BaseModel):
 class RenderRequest(BaseModel):
     video_id_or_url: str = Field(..., description="YouTube video ID or URL")
     max_clips: int = Field(5, description="Number of solid shorts to extract (1-10)")
-    layout: str = Field("active_speaker", description="Layout: active_speaker | blur_background | split_screen")
-    subtitle_preset: str = Field("hormozi", description="Subtitle preset: hormozi | beast_bounce | neon_cyber | clean_editorial")
-    enable_polish: bool = Field(True, description="Enable broadcast hook pacing and anti-pop audio transitions")
-    enable_outro: bool = Field(True, description="Enable dedicated animated outro card with bell chime")
+    # Omitted style fields take the studio Settings page defaults.
+    layout: Optional[str] = Field(None, description="Layout: auto | active_speaker | blur_background | split_screen (default: Settings)")
+    subtitle_preset: Optional[str] = Field(None, description="Subtitle preset, e.g. hormozi | beast_bounce | neon_cyber (default: Settings)")
+    enable_polish: Optional[bool] = Field(None, description="Enable broadcast hook pacing and anti-pop audio transitions (default: Settings)")
+    enable_outro: Optional[bool] = Field(None, description="Enable dedicated animated outro card with bell chime (default: Settings)")
     outro_channel_name: Optional[str] = Field(None, description="Custom channel name for outro card")
-    gpu: bool = Field(True, description="Use NVIDIA NVENC hardware acceleration if available")
+    gpu: Optional[bool] = Field(None, description="Use NVIDIA NVENC hardware acceleration if available (default: Settings)")
+    start_seconds: Optional[float] = Field(None, description="Render only the highlight at this start time (with end_seconds)")
+    end_seconds: Optional[float] = Field(None, description="Render only the highlight ending at this time (with start_seconds)")
 
 
 class StreamToClipperRequest(BaseModel):

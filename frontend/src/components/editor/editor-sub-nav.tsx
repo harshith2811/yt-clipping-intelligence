@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { Film, Type, Crop, Volume2, Share2, Sparkles } from 'lucide-react';
+import { Film, Crop, Share2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export type EditorSubTab = 'edit' | 'captions' | 'crop' | 'audio' | 'export';
@@ -15,9 +15,7 @@ export interface EditorSubNavProps {
 export function EditorSubNav({ activeTab, onTabChange, className }: EditorSubNavProps) {
   const tabs = [
     { id: 'edit' as EditorSubTab, label: 'Edit', icon: Film },
-    { id: 'captions' as EditorSubTab, label: 'Captions', icon: Type },
     { id: 'crop' as EditorSubTab, label: 'Crop & Frame', icon: Crop },
-    { id: 'audio' as EditorSubTab, label: 'Audio', icon: Volume2 },
     { id: 'export' as EditorSubTab, label: 'Export', icon: Share2 },
   ];
 
