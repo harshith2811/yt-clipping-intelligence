@@ -139,8 +139,9 @@ async def api_list_ai_video_tenants(request: Request) -> Dict[str, Any]:
             ).fetchall()
             tenants = [dict(r) for r in rows]
             for t in tenants:
-                if t.get("api_key"):
-                    t["api_key_masked"] = t["api_key"][:8] + "..." + t["api_key"][-4:]
+                # Never send the raw key to the browser: the masked form is enough to tell keys apart.
+                key = t.pop("api_key", None) or ""
+                t["api_key_masked"] = (key[:8] + "..." + key[-4:]) if key else ""
             return {"success": True, "tenants": tenants}
     finally:
         conn.close()

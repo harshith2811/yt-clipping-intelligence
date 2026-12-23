@@ -76,7 +76,6 @@ export function WorkspaceSwitcher({ className, compact = false }: WorkspaceSwitc
         id: t.tenant_id,
         name: t.name || t.tenant_id,
         role: 'admin' as UserRole,
-        apiKey: t.api_key,
       }));
     }
     return workspaces;
@@ -88,7 +87,6 @@ export function WorkspaceSwitcher({ className, compact = false }: WorkspaceSwitc
         id: t.tenant_id,
         name: t.name || t.tenant_id,
         role: 'admin' as UserRole,
-        apiKey: t.api_key,
       }));
       setWorkspaces(mapped);
     }
@@ -215,10 +213,8 @@ export function WorkspaceSwitcher({ className, compact = false }: WorkspaceSwitc
                   type="button"
                   role="menuitem"
                   onClick={() => {
+                    // Switching workspace keeps the studio key: it authenticates the operator, not the tenant.
                     setWorkspace(ws.id);
-                    if (ws.apiKey) {
-                      useWorkspaceStore.getState().setApiKey(ws.apiKey);
-                    }
                     useWorkspaceStore.getState().setTenantKey(ws.id);
                     setIsOpen(false);
                   }}

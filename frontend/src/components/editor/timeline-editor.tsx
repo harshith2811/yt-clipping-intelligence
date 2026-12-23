@@ -40,7 +40,7 @@ export function TimelineEditor() {
   });
 
   // Effective video id with automatic fallback to latest available project
-  const defaultVideoId = projects.find((p: any) => p.video_id)?.video_id || 'hdMszZ2ah5Q';
+  const defaultVideoId = projects.find((p: any) => p.video_id)?.video_id || '';
   const effectiveVideoId = currentVideoId || recentHistory[0]?.videoId || defaultVideoId;
 
   // Sync default video ID if not set
@@ -51,7 +51,7 @@ export function TimelineEditor() {
   }, [currentVideoId, defaultVideoId, setCurrentVideoId]);
 
   // Retrieve source video info, rendered clips, and metadata
-  const { data: sourceInfo } = useSourceVideoInfo(effectiveVideoId);
+  const { data: sourceInfo, isLoading: isSourceLoading } = useSourceVideoInfo(effectiveVideoId);
   const { data: renderedClips = [] } = useRenderedClips(effectiveVideoId);
   const { data: metadata } = useVideoMetadata(effectiveVideoId);
   const { data: previewData } = useVideoPreview(
@@ -86,8 +86,8 @@ export function TimelineEditor() {
   const [playbackSpeed, setPlaybackSpeed] = React.useState(1.0);
 
   // Clip Settings State (Matching Target Mockup)
-  const [clipTitle, setClipTitle] = React.useState<string>('Does the thinner MacBook Pro run hotter?');
-  const [tags, setTags] = React.useState<string[]>(['macbook', 'review', 'performance']);
+  const [clipTitle, setClipTitle] = React.useState<string>('');
+  const [tags, setTags] = React.useState<string[]>([]);
 
   // Synchronize playback between master 16:9 canvas and 9:16 vertical phone preview
   const syncPlayback = React.useCallback((time: number) => {
@@ -159,7 +159,7 @@ export function TimelineEditor() {
     if (metadata?.duration && metadata.duration > 0) return metadata.duration;
     if (previewData?.metadata?.duration && previewData.metadata.duration > 0)
       return previewData.metadata.duration;
-    return 914.0; // fallback matching 15:14.0
+    return 0; // unknown until the source or its metadata loads
   }, [sourceInfo, metadata, previewData]);
 
   // Active clip selection
@@ -177,20 +177,15 @@ export function TimelineEditor() {
 
   // Resolved source video URL
   const resolvedSourceUrl = React.useMemo(() => {
-    if (sourceInfo?.stream_url) return sourceInfo.stream_url;
-    if (sourceInfo?.download_url) return sourceInfo.download_url;
-    if (sourceInfo?.local_path) {
-      return `/api/v1/video/${encodeURIComponent(effectiveVideoId)}/stream`;
-    }
-    if (activeClip?.file_url) return activeClip.file_url;
-    if (activeClip?.filename) {
-      return `/api/v1/clips/${encodeURIComponent(activeClip.filename)}/stream`;
-    }
-    if (effectiveVideoId) {
-      return `/api/v1/video/${encodeURIComponent(effectiveVideoId)}/stream`;
+    // /api/v1/source/{id} returns the downloaded source as source_url (/assets/<file>.mp4).
+    if (sourceInfo?.source_url) return sourceInfo.source_url;
+    // Without a local source, fall back to a rendered clip of this video.
+    if (activeClip?.playback_url) return activeClip.playback_url;
+    if (activeClip?.clip_id) {
+      return `/api/v1/clips/${encodeURIComponent(activeClip.clip_id)}/media`;
     }
     return null;
-  }, [sourceInfo, activeClip, effectiveVideoId]);
+  }, [sourceInfo, activeClip]);
 
   // Solid AI highlights
   const solidHighlights = React.useMemo(() => {
@@ -470,8 +465,10 @@ export function TimelineEditor() {
 
   // Execute Export Short
   const handleApplyExport = async () => {
-    if (!resolvedSourceUrl && !activeClip) {
-      triggerToast('Error: No source media file available to export.');
+    // Trim points are in source-video time, so export needs the downloaded source itself.
+    // A rendered clip is only a preview fallback; cutting it with source times would be wrong.
+    if (!sourceInfo?.source_url) {
+      triggerToast('Export needs the source video on disk. Analyze or render this video first to download it.');
       return;
     }
 
@@ -484,7 +481,7 @@ export function TimelineEditor() {
 
     try {
       const resp = await discoveryApi.exportClip({
-        source_path: resolvedSourceUrl || `data/projects/${effectiveVideoId}/source.mp4`,
+        source_path: sourceInfo.source_url,
         project_id: `proj_${effectiveVideoId}`,
         clips: [
           {
@@ -504,9 +501,9 @@ export function TimelineEditor() {
       triggerToast(`Export successful! Clip rendered: ${resp?.clip_id || 'clip.mp4'}`);
       queryClient.invalidateQueries({ queryKey: ['rendered-clips'] });
       queryClient.invalidateQueries({ queryKey: ['projects'] });
-    } catch {
+    } catch (err: any) {
       setIsExporting(false);
-      triggerToast('Short rendering dispatched to background GPU encoder.');
+      triggerToast(`Export failed: ${err?.message || 'the render did not complete.'}`);
     }
   };
 
@@ -568,8 +565,6 @@ export function TimelineEditor() {
           if (tab === 'crop') {
             setLayoutMode('crop');
             triggerToast('Switched to Crop & Framing Mode');
-          } else if (tab === 'captions') {
-            triggerToast('Switched to Captions & Subtitles Mode');
           } else if (tab === 'export') {
             handleApplyExport();
           }
@@ -585,6 +580,7 @@ export function TimelineEditor() {
             cropStageRef={cropStageRef}
             sourceVideoRef={sourceVideoRef}
             resolvedSourceUrl={resolvedSourceUrl}
+            isSourceLoading={isSourceLoading}
             metadata={metadata}
             layoutMode={layoutMode}
             cropCenterX={cropCenterX}
@@ -703,7 +699,8 @@ export function TimelineEditor() {
         }}
         onJumpHighlight={jumpToHighlight}
         onSelectRenderedClip={(clip) => {
-          triggerToast(`Selected clip: ${clip.title || clip.filename}`);
+          setSelectedCandidateId(clip.clip_id || null);
+          triggerToast(`Selected clip: ${clip.caption_package?.hook_title || clip.filename}`);
         }}
         onQuickManualClip={() => handleSetWindowFromCurrent(30)}
         onQuickFromTranscript={() => {
@@ -719,7 +716,7 @@ export function TimelineEditor() {
           if (solidHighlights.length > 0) {
             jumpToHighlight(solidHighlights[0], 0);
           } else {
-            triggerToast('Analyzing video for highest virality moments...');
+            triggerToast('No AI highlights for this video yet. Analyze it on the Discovery page first.');
           }
         }}
         formatTime={formatTime}

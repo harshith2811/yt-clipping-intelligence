@@ -33,6 +33,14 @@ import type {
   SupoClipPresetsResponse,
 } from '@/types';
 
+/** POST /api/v1/clips/{id}/regenerate_caption response. */
+export interface RegeneratedCaption {
+  clip_id: string;
+  caption_package: Record<string, any>;
+  intelligence: Record<string, any>;
+  status: string;
+}
+
 export class ApiError extends Error {
   status: number;
   data: unknown;
@@ -167,8 +175,8 @@ export const api = {
     regenerateCaption: async (
       clipId: string,
       data?: { tone?: string; platforms?: string[] }
-    ): Promise<{ caption: string; hashtags: string[] }> => {
-      const res = await httpClient.post<{ caption: string; hashtags: string[] }>(
+    ): Promise<RegeneratedCaption> => {
+      const res = await httpClient.post<RegeneratedCaption>(
         `/api/v1/clips/${clipId}/regenerate_caption`,
         data
       );

@@ -22,14 +22,13 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { api } from '@/lib/api';
+import { api, httpClient } from '@/lib/api';
 
 export function SettingsView() {
-  const [fastApiUrl, setFastApiUrl] = React.useState('http://localhost:8000');
-  const [targetFps, setTargetFps] = React.useState('60');
+  // Requests go to the same origin (proxied in dev) unless NEXT_PUBLIC_CLIPPER_API_URL is set.
+  const backendUrl = (process.env.NEXT_PUBLIC_CLIPPER_API_URL || '').replace(/\/$/, '') || 'Same origin (proxied to the FastAPI backend)';
   const [nvencEnabled, setNvencEnabled] = React.useState(true);
-  const [lufsNormalize, setLufsNormalize] = React.useState(true);
-  const [geminiModel, setGeminiModel] = React.useState('gemini-2.5-flash');
+  const [geminiModel, setGeminiModel] = React.useState('');
   const [subtitlePreset, setSubtitlePreset] = React.useState('hormozi');
   const [layoutMode, setLayoutMode] = React.useState('active_speaker');
   const [savedToast, setSavedToast] = React.useState(false);
@@ -60,7 +59,6 @@ export function SettingsView() {
     setSaveError(false);
     try {
       await api.settings.update({
-        gemini_model: geminiModel,
         subtitle_preset: subtitlePreset,
         layout_mode: layoutMode,
         gpu_acceleration: nvencEnabled,
@@ -77,12 +75,9 @@ export function SettingsView() {
   const handleTestConnection = async () => {
     setPingStatus('checking');
     try {
-      const res = await fetch(`${fastApiUrl}/api/v1/health`, { method: 'GET' });
-      if (res.ok) {
-        setPingStatus('online');
-      } else {
-        setPingStatus('offline');
-      }
+      // Same client and route as every other studio request, so the result means the app works.
+      await httpClient.get('/api/v1/health');
+      setPingStatus('online');
     } catch {
       setPingStatus('offline');
     }
@@ -94,7 +89,7 @@ export function SettingsView() {
       {savedToast && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-3 rounded-lg bg-popover text-popover-foreground border border-border shadow-2xl animate-in slide-in-from-bottom-4">
           <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-          <span className="text-xs font-medium">System preferences synchronized with FastAPI engine!</span>
+          <span className="text-xs font-medium">Saved. New renders use these defaults.</span>
         </div>
       )}
       {saveError && <p role="alert" className="rounded-md border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-500">Settings could not be saved. Check the backend connection and try again.</p>}
@@ -106,7 +101,7 @@ export function SettingsView() {
             System Preferences & Configurations
           </h1>
           <p className="text-xs sm:text-sm text-muted-foreground mt-1">
-            Engine pipeline parameters, backend endpoints, and hardware acceleration switches.
+            Render defaults, backend connection and hardware acceleration. Saved on the backend.
           </p>
         </div>
 
@@ -148,13 +143,13 @@ export function SettingsView() {
             {pingStatus === 'online' && (
               <div className="p-2.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs flex items-center gap-2 font-mono">
                 <CheckCircle2 className="w-4 h-4" />
-                FastAPI Backend (:8000) reached successfully.
+                FastAPI backend reached successfully.
               </div>
             )}
             {pingStatus === 'offline' && (
               <div className="p-2.5 rounded bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2 font-mono">
                 <AlertCircle className="w-4 h-4" />
-                FastAPI Backend unreachable. Verify server is running on port 8000.
+                FastAPI backend unreachable. Check that the server is running.
               </div>
             )}
 
@@ -162,13 +157,9 @@ export function SettingsView() {
               <label className="text-xs font-semibold text-foreground block mb-1">
                 FastAPI Clipping Intelligence Backend:
               </label>
-              <Input
-                value={fastApiUrl}
-                onChange={(e) => setFastApiUrl(e.target.value)}
-                className="h-8 text-xs font-mono bg-background/80"
-              />
+              <Input value={backendUrl} readOnly className="h-8 text-xs font-mono bg-muted/40" />
               <span className="text-[10px] text-muted-foreground mt-1 block">
-                Default: http://localhost:8000
+                Set NEXT_PUBLIC_CLIPPER_API_URL at build time to use another backend.
               </span>
             </div>
 
@@ -187,7 +178,7 @@ export function SettingsView() {
               Hardware & Rendering Configuration
             </CardTitle>
             <CardDescription className="text-xs">
-              Transcoding acceleration and acoustic standards.
+              Encoder used by new renders.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-4 space-y-4">
@@ -197,7 +188,7 @@ export function SettingsView() {
                   Hardware Acceleration (NVENC)
                 </span>
                 <span className="text-[10px] text-muted-foreground">
-                  GPU-accelerated H.264/HEVC encoding
+                  GPU H.264 encoding; falls back to CPU if NVENC fails
                 </span>
               </div>
               <input
@@ -208,37 +199,6 @@ export function SettingsView() {
               />
             </div>
 
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-xs font-semibold text-foreground block">
-                  Audio Normalization (EBU R128)
-                </span>
-                <span className="text-[10px] text-muted-foreground">
-                  Target -14 LUFS standard for YouTube & TikTok
-                </span>
-              </div>
-              <input
-                type="checkbox"
-                checked={lufsNormalize}
-                onChange={(e) => setLufsNormalize(e.target.checked)}
-                className="w-4 h-4 rounded text-primary accent-primary cursor-pointer"
-              />
-            </div>
-
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Default Export Framerate:
-              </label>
-              <select
-                value={targetFps}
-                onChange={(e) => setTargetFps(e.target.value)}
-                className="w-full h-8 text-xs bg-background border border-border/80 rounded-md px-2 text-foreground font-mono cursor-pointer"
-              >
-                <option value="60">60 FPS (Ultra Smooth Shorts)</option>
-                <option value="30">30 FPS (Standard)</option>
-                <option value="24">24 FPS (Cinematic)</option>
-              </select>
-            </div>
           </CardContent>
         </Card>
 
@@ -250,33 +210,57 @@ export function SettingsView() {
               Intelligence & Layout Parameters
             </CardTitle>
             <CardDescription className="text-xs">
-              Backend AI models and subtitle presets.
+              Defaults for renders that do not set their own.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-4 space-y-4">
             <div>
               <label className="text-xs font-semibold text-foreground block mb-1">
-                Gemini Reasoning Model:
+                Gemini model:
               </label>
-              <Input
-                value={geminiModel}
-                onChange={(e) => setGeminiModel(e.target.value)}
-                className="h-8 text-xs font-mono bg-background/80"
-              />
+              <Input value={geminiModel || 'Not reported by the backend'} readOnly className="h-8 text-xs font-mono bg-muted/40" />
+              <span className="text-[10px] text-muted-foreground mt-1 block">
+                Set GEMINI_MODEL in the backend environment to change it.
+              </span>
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Subtitle Caption Preset:
+              <label htmlFor="settings-layout" className="text-xs font-semibold text-foreground block mb-1">
+                Default layout:
               </label>
               <select
+                id="settings-layout"
+                value={layoutMode}
+                onChange={(e) => setLayoutMode(e.target.value)}
+                className="w-full h-8 text-xs bg-background border border-border/80 rounded-md px-2 text-foreground font-mono cursor-pointer"
+              >
+                <option value="auto">Auto (face tracking picks per clip)</option>
+                <option value="active_speaker">Active speaker crop</option>
+                <option value="blur_background">Blurred background</option>
+                <option value="split_screen">Split screen</option>
+                <option value="crop_center">Center crop</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="settings-preset" className="text-xs font-semibold text-foreground block mb-1">
+                Default caption preset:
+              </label>
+              <select
+                id="settings-preset"
                 value={subtitlePreset}
                 onChange={(e) => setSubtitlePreset(e.target.value)}
                 className="w-full h-8 text-xs bg-background border border-border/80 rounded-md px-2 text-foreground font-mono cursor-pointer"
               >
-                <option value="hormozi">Hormozi (Bold Highlight Pop)</option>
-                <option value="minimal">Minimal Editorial</option>
-                <option value="cyberpunk">Cyberpunk Neon</option>
+                <option value="hormozi">Hormozi (bold highlight pop)</option>
+                <option value="beast_bounce">Beast bounce</option>
+                <option value="neon_cyber">Neon cyber</option>
+                <option value="karaoke_gold">Karaoke gold</option>
+                <option value="podcast">Podcast</option>
+                <option value="bold_social">Bold social</option>
+                <option value="karaoke">Karaoke</option>
+                <option value="clean_editorial">Clean editorial</option>
+                <option value="classic">Classic</option>
               </select>
             </div>
           </CardContent>

@@ -30,6 +30,9 @@ export interface RenderRequest {
   enable_outro?: boolean;
   outro_channel_name?: string | null;
   gpu?: boolean;
+  /** Render only the highlight at this window (both or neither). */
+  start_seconds?: number;
+  end_seconds?: number;
 }
 
 export interface RenderTaskResponse {

@@ -1,4 +1,4 @@
-import { httpClient } from './client';
+import { httpClient, type RegeneratedCaption } from './client';
 import type {
   EnrichedVideoInfo,
   PreviewRequest,
@@ -87,8 +87,8 @@ export const discoveryApi = {
 
   regenerateCaption: async (
     clipId: string
-  ): Promise<{ caption: string; hashtags: string[] }> => {
-    const res = await httpClient.post<{ caption: string; hashtags: string[] }>(
+  ): Promise<RegeneratedCaption> => {
+    const res = await httpClient.post<RegeneratedCaption>(
       `/api/v1/clips/${clipId}/regenerate_caption`
     );
     return res.data;

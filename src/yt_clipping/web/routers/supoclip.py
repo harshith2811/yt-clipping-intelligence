@@ -310,6 +310,10 @@ def api_supoclip_export_zip(
         proj_clips = project_store.list_clips(project_id=project_id)
         if proj_clips:
             for c in proj_clips:
+                # A sidecar whose media is gone must not borrow another clip's file through
+                # the fuzzy fallbacks below: that packs the same video twice under two ids.
+                if c.status == "MISSING_MEDIA":
+                    continue
                 p = None
                 if c.file_path and os.path.exists(c.file_path):
                     p = c.file_path
@@ -351,6 +355,14 @@ def api_supoclip_export_zip(
                     "file_path": p,
                     "title": f"Clip {cid}",
                 })
+
+    unique_clips, seen_paths = [], set()
+    for item in clips_to_pack:
+        key = os.path.normcase(os.path.abspath(item["file_path"]))
+        if key not in seen_paths:
+            seen_paths.add(key)
+            unique_clips.append(item)
+    clips_to_pack = unique_clips
 
     if not clips_to_pack:
         raise HTTPException(status_code=404, detail="No clips found to package")

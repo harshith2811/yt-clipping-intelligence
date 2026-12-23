@@ -107,6 +107,40 @@ STUDIO_SETTINGS: Dict[str, Any] = {
 }
 
 
+# Settings the studio Settings page may change, persisted so they survive restarts.
+STUDIO_SETTINGS_PATH = os.path.join(DATA_DIR, "studio_settings.json")
+PERSISTED_SETTING_KEYS = (
+    "compliance_profile",
+    "layout_mode",
+    "subtitle_preset",
+    "gpu_acceleration",
+    "enable_polish",
+    "enable_outro",
+)
+
+
+def load_persisted_studio_settings() -> None:
+    """Merges saved Settings-page choices into STUDIO_SETTINGS (only known, non-secret keys)."""
+    try:
+        with open(STUDIO_SETTINGS_PATH, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        return
+    if isinstance(saved, dict):
+        STUDIO_SETTINGS.update({k: v for k, v in saved.items() if k in PERSISTED_SETTING_KEYS})
+
+
+def save_persisted_studio_settings() -> None:
+    os.makedirs(os.path.dirname(STUDIO_SETTINGS_PATH), exist_ok=True)
+    tmp = STUDIO_SETTINGS_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({k: STUDIO_SETTINGS[k] for k in PERSISTED_SETTING_KEYS if k in STUDIO_SETTINGS}, f, indent=2)
+    os.replace(tmp, STUDIO_SETTINGS_PATH)
+
+
+load_persisted_studio_settings()
+
+
 def _compute_file_sha256(file_path: str) -> str:
     """Computes SHA-256 hash of a file for integrity and deduplication."""
     h = hashlib.sha256()

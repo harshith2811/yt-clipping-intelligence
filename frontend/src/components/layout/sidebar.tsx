@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { useUiStore, type NavigationTab } from '@/lib/store/ui-store';
 import { cn } from '@/lib/utils';
+import { cloudConfigured } from '@/lib/cloud/client';
 import {
   Compass,
   Video,
@@ -37,6 +38,10 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'settings', label: 'Settings & Telemetry', icon: Settings },
 ];
 
+// These views talk to the cloud control plane; a local-only studio has nothing to show there.
+const CLOUD_TABS: NavigationTab[] = ['devices', 'jobs', 'review'];
+const VISIBLE_NAV_ITEMS = cloudConfigured ? NAV_ITEMS : NAV_ITEMS.filter((item) => !CLOUD_TABS.includes(item.id));
+
 export interface SidebarProps {
   className?: string;
 }
@@ -54,7 +59,7 @@ export function Sidebar({ className }: SidebarProps) {
       )}
     >
       <nav aria-label="Main Navigation" className="p-2 space-y-1 overflow-y-auto">
-        {NAV_ITEMS.map((item) => {
+        {VISIBLE_NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;
           return (

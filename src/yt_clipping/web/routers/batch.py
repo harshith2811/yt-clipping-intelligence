@@ -71,11 +71,12 @@ def api_batch_start(req: BatchStartRequest, bg_tasks: BackgroundTasks) -> Dict[s
 
     render_cfg = {
         "max_clips": req.max_clips or 3,
-        "layout": req.layout or "active_speaker",
-        "subtitle_preset": req.subtitle_preset or "hormozi",
-        "enable_polish": True if req.enable_polish is None else req.enable_polish,
-        "enable_outro": True if req.enable_outro is None else req.enable_outro,
-        "gpu": True if req.gpu is None else req.gpu,
+        # None means "use the Settings page default", resolved when each video renders.
+        "layout": req.layout or None,
+        "subtitle_preset": req.subtitle_preset or None,
+        "enable_polish": req.enable_polish,
+        "enable_outro": req.enable_outro,
+        "gpu": req.gpu,
     }
 
     session = batch_manager.create_batch(

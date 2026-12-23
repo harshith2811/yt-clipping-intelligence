@@ -6,11 +6,8 @@ import {
   Clock,
   Plus,
   X,
-  MoreVertical,
   Scissors,
-  Check,
   Calendar,
-  Share2,
 } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -248,14 +245,6 @@ export function ClipSettingsCard({
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add to Timeline</span>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 w-8 p-0 border-border/80 hover:bg-muted cursor-pointer rounded-lg"
-              title="More Options"
-            >
-              <MoreVertical className="w-3.5 h-3.5 text-muted-foreground" />
             </Button>
           </div>
         </div>
