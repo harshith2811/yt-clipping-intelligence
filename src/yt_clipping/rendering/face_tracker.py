@@ -20,6 +20,7 @@ from .trajectory import (
     KinematicSegment,
     TrajectoryResult,
     ConstrainedTrajectoryOptimizer,
+    piecewise_time_expression,
     solveh_banded,
 )
 
@@ -141,8 +142,11 @@ class FaceFocusedFramer:
         if center_x % 2 != 0:
             center_x -= 1
 
-        # Frame step interval based on sample_fps
-        frame_step = max(1, int(fps / self.sample_fps))
+        # Sample by time, not by an integer frame step: int(23.98 / 12) is 1,
+        # which sampled every frame and halved the optimizer's real limits.
+        sample_interval = 1.0 / self.sample_fps
+        effective_sample_fps = min(self.sample_fps, float(fps))
+        next_sample_t = 0.0
         start_frame = int(start_seconds * fps)
         total_frames = int(duration_seconds * fps)
 
@@ -168,21 +172,25 @@ class FaceFocusedFramer:
 
         # Keyframe decimation optimization for high sample rates (> 6.0 FPS)
         last_known_focal_x: Optional[float] = None
+        has_previous_result = False
         decimate_step = 2 if self.sample_fps > 6.0 else 1
 
         for i in range(total_frames):
-            if i % frame_step != 0:
+            t_rel = float(i) / fps
+            if t_rel + 1e-6 < next_sample_t:
                 # Accelerated sampling: skip pixel decoding for unneeded intermediate frames
                 if not cap.grab():
                     break
                 continue
+            next_sample_t += sample_interval
+            if next_sample_t <= t_rel:
+                next_sample_t = t_rel + sample_interval
 
             ret, frame = cap.read()
             if not ret or frame is None:
                 break
 
             num_samples += 1
-            t_rel = float(i) / fps
             sample_timestamps.append(t_rel)
 
             # Scene jump detection via 32-bin HSV color histogram correlation
@@ -202,10 +210,14 @@ class FaceFocusedFramer:
             focal_x = None
             run_detection = (num_samples == 1) or is_scene_cut or (num_samples % decimate_step == 0)
 
-            if not run_detection and last_known_focal_x is not None:
+            if not run_detection and has_previous_result:
+                # Reuse the latest detection, including a miss: on screen-only
+                # shots re-running the whole detector chain every sample was
+                # most of the analysis time.
                 focal_x = last_known_focal_x
-                face_detected_count += 1
-                subject_detected_count += 1
+                if focal_x is not None:
+                    face_detected_count += 1
+                    subject_detected_count += 1
             else:
                 # 1. Primary: YuNet Deep Learning Face Detector
                 if self.yunet is not None:
@@ -239,8 +251,10 @@ class FaceFocusedFramer:
                     except Exception:
                         pass
 
-                # 2. Secondary: Haar Cascade Detector
-                if focal_x is None and self.face_cascade is not None:
+                # 2. Secondary: Haar cascade, only when YuNet is unavailable. On 540
+                # sampled frames its extra hits over YuNet were false positives
+                # (belts, knees, logos, screens), at ~100-150 ms a call.
+                if focal_x is None and self.face_cascade is not None and self.yunet is None:
                     scale = 0.5
                     small_frame = cv2.resize(frame, (0, 0), fx=scale, fy=scale)
                     gray = cv2.cvtColor(small_frame, cv2.COLOR_BGR2GRAY)
@@ -275,8 +289,8 @@ class FaceFocusedFramer:
                     except Exception:
                         pass
 
-                if focal_x is not None:
-                    last_known_focal_x = focal_x
+                last_known_focal_x = focal_x
+                has_previous_result = True
 
             raw_focal_centers.append(focal_x)
 
@@ -309,7 +323,7 @@ class FaceFocusedFramer:
                 canvas_width=src_w,
                 crop_width=crop_w,
                 crop_height=crop_h,
-                fps=self.sample_fps,
+                fps=effective_sample_fps,
             )
             median_x = int(np.median(opt_res.smoothed_crop_x)) if len(opt_res.smoothed_crop_x) > 0 else center_x
             if median_x % 2 != 0:
@@ -341,12 +355,9 @@ class FaceFocusedFramer:
                 min_x = min(x for _, _, x in shot_crops)
                 max_x = max(x for _, _, x in shot_crops)
                 if (max_x - min_x) >= (src_w * 0.10):
-                    expr = str(shot_crops[-1][2])
-                    for k in range(len(shot_crops) - 2, -1, -1):
-                        t_bound = shot_crops[k][1]
-                        x_val = shot_crops[k][2]
-                        expr = f"if(lt(t,{t_bound:.2f}),{x_val},{expr})"
-                    dynamic_crop_filter = f"crop={crop_w}:{crop_h}:'{expr}':0"
+                    expr = piecewise_time_expression([[(t_s, x), (t_e, x)] for t_s, t_e, x in shot_crops])
+                    if expr is not None:
+                        dynamic_crop_filter = f"crop={crop_w}:{crop_h}:'{expr}':0"
             elif len(time_positions) >= 2:
                 first_half = [x for t_pos, x in time_positions if t_pos < duration_seconds * 0.5]
                 second_half = [x for t_pos, x in time_positions if t_pos >= duration_seconds * 0.5]

@@ -3,7 +3,17 @@ Studio command for launching the interactive Web Studio Dashboard and REST API.
 """
 
 import sys
-from yt_clipping.web.server import start_server
+
+
+def start_server(host: str, port: int) -> None:
+    """Imports the web server only when the studio starts.
+
+    ``yt_clipping.web`` pulls in torch and builds app state at import time
+    (about 8 s), which every other CLI command used to pay for.
+    """
+    from yt_clipping.web.server import start_server as _start_server
+
+    _start_server(host=host, port=port)
 
 
 def cmd_studio(args) -> int:

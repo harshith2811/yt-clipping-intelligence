@@ -583,51 +583,119 @@ class ConstrainedTrajectoryOptimizer:
         if np.ptp(crop_xs) < 16:
             return f"crop={crop_w}:{crop_h}:{median_x}:0", False
 
-        # 2. Multi-shot cut step function check (if cuts exist without continuous pans)
         has_pan = any(s.mode == "pan" and abs(s.end_crop_x - s.start_crop_x) >= 20 for s in segments)
-        has_cuts = len(shots) > 1
+        xs = np.asarray(crop_xs, dtype=np.float64)
+        ts = np.asarray(timestamps, dtype=np.float64)
 
-        if has_cuts and not has_pan:
-            # Step function across shots
-            shot_specs = []
+        shot_keyframes: List[List[Tuple[float, float]]] = []
+        if not has_pan:
+            # 2. Cuts without real pans: hold each shot at its median position.
             for s_start, s_end in shots:
-                t_end = round(float(timestamps[s_end]), 3)
-                med_shot = int(np.median(crop_xs[s_start : s_end + 1]))
-                if med_shot % 2 != 0:
-                    med_shot = max(0, med_shot - 1)
-                shot_specs.append((t_end, med_shot))
+                med_shot = float(np.median(xs[s_start : s_end + 1]))
+                shot_keyframes.append([(float(ts[s_start]), med_shot), (float(ts[s_end]), med_shot)])
+        else:
+            # 3. Pans: follow the smoothed path, simplified to keyframes per shot.
+            for s_start, s_end in shots:
+                shot_keyframes.append(list(zip(ts[s_start : s_end + 1].tolist(), xs[s_start : s_end + 1].tolist())))
 
-            expr = str(shot_specs[-1][1])
-            for k in range(len(shot_specs) - 2, -1, -1):
-                t_b, x_v = shot_specs[k]
-                expr = f"if(lt(t,{t_b:.2f}),{x_v},{expr})"
-            return f"crop={crop_w}:{crop_h}:'{expr}':0", True
-
-        # 3. Continuous pan ramp expressions
-        pan_segments = [s for s in segments if s.mode == "pan" and (s.end_time - s.start_time) > 0.1]
-        if not pan_segments:
+        expr = piecewise_time_expression(shot_keyframes)
+        if expr is None:
             return f"crop={crop_w}:{crop_h}:{median_x}:0", False
-
-        # Build ramp piecewise expression
-        active_segs = [s for s in segments if s.mode in ("hold", "pan")]
-        if not active_segs:
-            return f"crop={crop_w}:{crop_h}:{median_x}:0", False
-
-        # Build reverse nested if expression
-        expr = str(active_segs[-1].end_crop_x)
-        for s in reversed(active_segs):
-            if s.mode == "hold":
-                expr = f"if(lt(t,{s.end_time:.2f}),{s.start_crop_x},{expr})"
-            elif s.mode == "pan":
-                x0 = s.start_crop_x
-                x1 = s.end_crop_x
-                t0 = s.start_time
-                t1 = s.end_time
-                dur = max(t1 - t0, 0.05)
-                ramp = f"round({x0}+({x1}-{x0})*(t-{t0:.2f})/{dur:.2f})"
-                expr = f"if(lt(t,{s.end_time:.2f}),{ramp},{expr})"
-
         return f"crop={crop_w}:{crop_h}:'{expr}':0", True
+
+
+# FFmpeg's expression parser rejects nesting deeper than about 100 levels, so
+# camera paths are written as a flat sum of ramps and steps (depth stays ~3).
+_MAX_EXPRESSION_CHARS = 12000
+
+
+def _simplify_polyline(points: List[Tuple[float, float]], tolerance: float) -> List[Tuple[float, float]]:
+    """Ramer-Douglas-Peucker on (t, x): keep the fewest keyframes within ``tolerance`` px of the path."""
+    if len(points) <= 2:
+        return list(points)
+    keep = [False] * len(points)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(points) - 1)]
+    while stack:
+        lo, hi = stack.pop()
+        t0, x0 = points[lo]
+        t1, x1 = points[hi]
+        span = t1 - t0
+        worst, worst_i = -1.0, -1
+        for i in range(lo + 1, hi):
+            t, x = points[i]
+            expected = x0 if span <= 0 else x0 + (x1 - x0) * (t - t0) / span
+            err = abs(x - expected)
+            if err > worst:
+                worst, worst_i = err, i
+        if worst > tolerance and worst_i > 0:
+            keep[worst_i] = True
+            stack.append((lo, worst_i))
+            stack.append((worst_i, hi))
+    return [p for p, k in zip(points, keep) if k]
+
+
+def piecewise_time_expression(
+    shot_keyframes: Sequence[Sequence[Tuple[float, float]]],
+    tolerance: float = 4.0,
+    max_chars: int = _MAX_EXPRESSION_CHARS,
+) -> Optional[str]:
+    """
+    Builds a flat FFmpeg expression in ``t`` for a camera path made of shots.
+
+    Inside a shot the value moves linearly between keyframes; between shots it
+    jumps at the first timestamp of the next shot. Returns None when there is
+    no usable keyframe.
+    """
+    shots = [[(float(t), float(x)) for t, x in shot] for shot in shot_keyframes if len(shot) > 0]
+    if not shots:
+        return None
+
+    tol = max(0.5, float(tolerance))
+    while True:
+        simplified = [_simplify_polyline(shot, tol) for shot in shots]
+        first_x = int(round(simplified[0][0][1]))
+        terms: List[str] = []
+        prev_t, prev_x = simplified[0][0][0], first_x
+        for shot_idx, shot in enumerate(simplified):
+            for k, (t, x) in enumerate(shot):
+                xi = int(round(x))
+                if shot_idx == 0 and k == 0:
+                    continue
+                dx = xi - prev_x
+                if k == 0:
+                    # Hard cut into a new shot.
+                    if dx != 0:
+                        terms.append(f"{'+' if dx > 0 else '-'}{abs(dx)}*gte(t,{t:.3f})")
+                else:
+                    dur = t - prev_t
+                    if dx != 0:
+                        if dur <= 1e-3:
+                            terms.append(f"{'+' if dx > 0 else '-'}{abs(dx)}*gte(t,{t:.3f})")
+                        else:
+                            terms.append(
+                                f"{'+' if dx > 0 else '-'}{abs(dx)}*clip((t-{prev_t:.3f})/{dur:.3f},0,1)"
+                            )
+                prev_t, prev_x = t, xi
+        expr = str(first_x) + _balanced_sum(terms)
+        if len(expr) <= max_chars or tol >= 256:
+            return expr
+        tol *= 2.0
+
+
+_SUM_GROUP = 8
+
+
+def _balanced_sum(terms: List[str]) -> str:
+    """Joins signed terms into bracketed groups so the parse tree stays shallow.
+
+    FFmpeg (9.x) refuses expressions whose tree is about 100 levels deep, and a
+    flat ``a+b+c...`` sum is a chain as deep as its term count.
+    """
+    level = list(terms)
+    while len(level) > _SUM_GROUP:
+        level = ["+(" + "".join(level[i : i + _SUM_GROUP]) + ")" for i in range(0, len(level), _SUM_GROUP)]
+    return "".join(level)
 
 
 __all__ = [
@@ -635,5 +703,6 @@ __all__ = [
     "KinematicSegment",
     "TrajectoryResult",
     "ConstrainedTrajectoryOptimizer",
+    "piecewise_time_expression",
     "solveh_banded",
 ]
