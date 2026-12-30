@@ -168,11 +168,11 @@ By analyzing these landmark open-source projects, we can see exactly where our A
 
 ## 5. Downloaded Local Reference Repositories
 
-The following top repositories have been cloned locally into `reference_repos/` for direct inspection, architectural reference, and code harvesting:
+These repositories were cloned for reference while designing V3.1. They are not part of this repository; clone them yourself (outside the repo) if you need them:
 
 ```
-yt-clipping-intelligence/
-├── supoclip_repo/                   (In-workspace AGPL-3.0 complete OpusClip alternative)
+<anywhere outside the repo>/
+├── supoclip/                        (FujiwaraChoki/supoclip — AGPL-3.0; read for ideas only, never copy code into this MIT repo)
 │   ├── backend/src/media/           (YuNet face detection, 9:16 reframing, libass captions, layouts)
 │   ├── backend/src/workflows/       (Discrete Unit ID prompt architecture)
 │   └── backend/src/social/          (Direct YouTube, TikTok, Instagram uploaders)
@@ -200,6 +200,6 @@ We are not building a speculative or untested architecture. Architecture V3.1 is
 - **Prefect's** hybrid privacy model,
 - **GitHub Actions Runner's** outbound pairing and long-polling runner loop,
 - **Tdarr's** local hardware-accelerated video transcoding nodes, and
-- **SupoClip's** in-workspace computer vision and captioning algorithms.
+- **SupoClip's** computer vision and captioning approach (studied, not copied: it is AGPL-3.0).
 
 Every single component has proven precedent in multi-thousand-star open-source repositories. We are ready to execute Phase 1 with absolute confidence.

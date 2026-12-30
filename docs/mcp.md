@@ -95,7 +95,7 @@ When a requested tool encounters missing required arguments, non-existent assets
 
 ---
 
-## 4. Complete Tool Catalog (7 Discrete Tools)
+## 4. Tool Catalog (6 tools, plus the protocol `tools/list`)
 
 The MCP server exposes 7 discrete tool endpoints covering the entire clipping intelligence lifecycle:
 

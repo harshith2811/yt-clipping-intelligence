@@ -247,59 +247,20 @@ stateDiagram-v2
 
 ---
 
-## 5. Storage Layer & Database Schema
+## 5. Storage Layer
 
-The persistence layer uses SQLite configured with Write-Ahead Logging (`WAL`), foreign key enforcement, and synchronous normal pragmas.
+Everything the engine stores lives under `DATA_DIR` (default `data/`, git-ignored):
 
-### Monitored Channels (`monitored_channels`)
-| Column | Type | Description |
-| :--- | :--- | :--- |
-| `channel_id` | `TEXT PRIMARY KEY` | Canonical YouTube channel identifier (`UC...`). |
-| `name` | `TEXT NOT NULL` | Creator name or display title. |
-| `channel_url` | `TEXT NOT NULL` | Public YouTube channel URL. |
-| `handle` | `TEXT` | Creator `@handle`. |
-| `baseline_views` | `REAL DEFAULT 10000.0`| 30-day historical average view benchmark. |
-| `active` | `INTEGER DEFAULT 1` | Active monitoring status flag (1=active, 0=inactive). |
-| `paused` | `INTEGER DEFAULT 0` | Temporary monitoring pause flag. |
-| `etag` | `TEXT` | HTTP ETag header cached from last RSS fetch. |
-| `last_modified` | `TEXT` | HTTP `Last-Modified` timestamp cached from last RSS fetch. |
-| `clipping_policy` | `TEXT DEFAULT 'OPEN_AFFILIATE'`| Licensing policy rule. |
-| `last_polled_at` | `TEXT` | ISO 8601 timestamp of most recent poll. |
-| `created_at` | `TEXT NOT NULL` | Registration timestamp. |
+| Path | What it holds |
+| :--- | :--- |
+| `jobs.db` | Main SQLite database (WAL). Most tables are created in `src/yt_clipping/orchestration/db.py`, plus `render_jobs` in `job_manager.py` and `batch_sessions` in `batch_queue.py`; read those `CREATE TABLE` statements rather than a copy in a doc. Key tables: `jobs`, `render_jobs`, `batch_sessions`, `tenants`, `tenant_quotas`, `rights_ledger`, `rights_audit_log`, `monitored_channels`, `discovered_uploads`, `publishing_receipts`, `webhook_dlq`, `gemini_usage_log`. |
+| `projects/<title>_<video_id>/clips/` | One MP4, poster and JSON sidecar per clip. The studio library is built from these sidecars (`orchestration/project_store.py`), which also repairs stale absolute paths when the folder moves. |
+| `rendered_clips/` | Flat mirror of rendered clips and sidecars. |
+| `assets/`, `transcripts/`, `heatmaps/`, `cache/`, `temp/` | Downloads and intermediate files; safe to delete. |
+| `studio_settings.json` | Render defaults saved from the studio Settings screen. |
+| `trends_cache.db` | Cache of trend lookups; safe to delete. |
 
-### Discovered Uploads (`discovered_uploads`)
-| Column | Type | Description |
-| :--- | :--- | :--- |
-| `video_id` | `TEXT PRIMARY KEY` | Unique 11-character YouTube video ID. |
-| `channel_id` | `TEXT NOT NULL` | Foreign key referencing `monitored_channels(channel_id)`. |
-| `title` | `TEXT NOT NULL` | Video title (UTF-8 safe). |
-| `published_at` | `TEXT NOT NULL` | Video publication timestamp. |
-| `discovered_at` | `TEXT NOT NULL` | Discovery timestamp. |
-| `initial_views` | `INTEGER DEFAULT 0` | View count recorded at discovery. |
-| `latest_views` | `INTEGER DEFAULT 0` | Most recent view count. |
-| `hourly_velocity` | `REAL DEFAULT 0.0` | Views per hour ($V_{\text{hourly}}$). |
-| `velocity_multiplier`| `REAL DEFAULT 0.0` | Velocity compared against baseline ($M_v$). |
-| `virality_classification`| `TEXT DEFAULT 'STEADY'`| Assigned category (`VIRAL_EXPLOSION`, etc.). |
-| `like_ratio` | `REAL DEFAULT 0.0` | Like-to-View Ratio (LVR %). |
-| `comment_ratio` | `REAL DEFAULT 0.0` | Comment-to-View Ratio (CVR %). |
-| `status` | `TEXT DEFAULT 'DISCOVERED'`| Pipeline status (`DISCOVERED`, `ANALYZED`, `QUEUED`). |
-| `attribution_text` | `TEXT` | Pre-rendered attribution caption. |
-| `source_url` | `TEXT` | Canonical `https://youtu.be/{video_id}` URL. |
-| `created_at` | `TEXT NOT NULL` | Record creation timestamp. |
-
-### Pipeline Job Journal (`job_journal`)
-| Column | Type | Description |
-| :--- | :--- | :--- |
-| `job_id` | `TEXT PRIMARY KEY` | Unique job identifier (`job-xyz-123`). |
-| `video_id` | `TEXT NOT NULL` | Foreign key referencing `discovered_uploads(video_id)`. |
-| `current_stage` | `TEXT NOT NULL` | Stage (`DISCOVERED`, `TRANSCRIBED`, `RENDERED`, etc.). |
-| `status` | `TEXT NOT NULL` | Status (`PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED`). |
-| `retry_count` | `INTEGER DEFAULT 0` | Bounded retry attempts. |
-| `max_retries` | `INTEGER DEFAULT 3` | Maximum retry threshold before moving to DLQ. |
-| `checkpoints` | `TEXT` | JSON-encoded stage checkpoint telemetry. |
-| `error_message` | `TEXT` | Last recorded exception or error stack trace. |
-| `created_at` | `TEXT NOT NULL` | Job creation timestamp. |
-| `updated_at` | `TEXT NOT NULL` | Last stage transition timestamp. |
+The hybrid cloud control plane (`cloud_api/`) uses PostgreSQL instead, with forward-only, checksummed migrations in `cloud_api/migrations/`.
 
 ---
 
@@ -398,15 +359,10 @@ Workloads execute through interchangeable implementations of the `ComputeProvide
 
 ---
 
-## 8. Related Documentation & Technical Deep-Dives
+## 8. Related Documentation
 
-- **[System Mental Map & Reference Architecture](SYSTEM_MENTAL_MAP.md):** Architectural mental models, directory topology, and CLI argument-to-pipeline traceability matrix.
-- **[Master Documentation Portal](README.md):** Complete index of all technical documentation.
-- **[Podcast Engine Specification](PODCAST_ENGINE.md):** 9:8 stacked split-screen, diarization, and shot detection.
-- **[Model Context Protocol (MCP) Specification](mcp.md):** JSON-RPC 2.0 tool definitions and LLM orchestration.
-- **[CLI Operator Reference](CLI_REFERENCE.md):** Complete manual of subcommands and environment flags.
-- **[Module & API Directory](MODULE_REFERENCE.md):** Exhaustive Python subsystem API catalog.
-- **[Virality & Attribution Policy](VIRALITY_AND_ATTRIBUTION.md):** Velocity multipliers and creator rights ledger.
-- **[Active Speaker & Kinetic Captions](ACTIVE_SPEAKER_AND_CAPTIONS.md):** YuNet tracking and ASS subtitle animation presets.
-- **[Release Readiness Report](RELEASE_READINESS_REPORT.md):** Hardware verification, VRAM profiling, and certification.
-- **[Comprehensive Test Report](COMPREHENSIVE_TEST_REPORT.md):** 381-test execution audit and adversarial matrix.
+- [docs/README.md](README.md): index of every document.
+- [CLI_REFERENCE.md](CLI_REFERENCE.md): every `yt-clip` command, generated from the parser.
+- [mcp.md](mcp.md): the MCP server and its tools.
+- [hybrid_architecture_v3/](hybrid_architecture_v3/README.md): cloud control plane and edge workers; [PROGRESS.md](hybrid_architecture_v3/PROGRESS.md) says what is built and verified.
+- [AGENTS.md](../AGENTS.md): how to run, test and change the code.
