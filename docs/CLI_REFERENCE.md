@@ -1,400 +1,800 @@
-# YouTube Clipping Intelligence Platform - CLI Command Reference
+# `yt-clip` command reference
 
-Comprehensive operator handbook and exact reference for all command-line tools and subparsers across the platform.
+Generated from the argument parser by `scripts/gen_cli_reference.py`. Do not edit by hand.
+Run `yt-clip <command> --help` for the same text in a terminal.
 
----
+Paths in the defaults (such as `data/jobs.db`) are relative to the folder you run
+the command from, so run `yt-clip` from the repo root.
 
-## 1. Master Pipeline CLI (`yt-clip` / `python -m src.yt_clipping`)
+## Commands
 
-The master CLI provides operational commands for rights inspection, discovery ranking, pipeline execution, candidate review, rendering, and background services.
+- [`doctor`](#yt-clip-doctor): Inspect and diagnose local platform dependencies and environment
+- [`config`](#yt-clip-config): Inspect and validate active application configuration
+- [`cleanup`](#yt-clip-cleanup): Prune intermediate rendering chunks and cache artifacts
+- [`channels`](#yt-clip-channels): Manage monitored YouTube creator channel registry
+- [`daemon`](#yt-clip-daemon): Run continuous background channel polling daemon
+- [`queue`](#yt-clip-queue): Inspect priority job queue status
+- [`dlq`](#yt-clip-dlq): Inspect and retry webhook dead-letter queue records
+- [`quota`](#yt-clip-quota): Inspect daily YouTube Data API quota expenditure
+- [`ingest`](#yt-clip-ingest): Ingest and probe authorized video asset
+- [`rights`](#yt-clip-rights): Inspect and register content rights
+- [`autoprobe`](#yt-clip-autoprobe): Autonomous end-to-end channel scan, virality evaluation, and clipping
+- [`run`](#yt-clip-run): Run end-to-end clipping pipeline on authorized asset
+- [`clip`](#yt-clip-clip): Run modular clipping pipeline with pluggable compute or dry-run inspection
+- [`tts`](#yt-clip-tts): Synthesize AI voiceover speech from text
+- [`jobs`](#yt-clip-jobs): List and inspect pipeline jobs
+- [`preview`](#yt-clip-preview): Preview highlight candidates and scorecards without rendering
+- [`discovery`](#yt-clip-discovery): Simulate or query channel discovery and observed view velocity
+- [`heatmap`](#yt-clip-heatmap): Analyze YouTube 'Most Replayed' retention curve & peak moments
+- [`trends`](#yt-clip-trends): Analyze real-time video virality or official YouTube Trending Charts
+- [`mcp-server`](#yt-clip-mcp-server): Launch Model Context Protocol (MCP) JSON-RPC 2.0 stdio server
+- [`mcp`](#yt-clip-mcp): Model Context Protocol management
+- [`podcast`](#yt-clip-podcast): Render broadcast-grade vertical Shorts from podcast footage
+- [`studio`](#yt-clip-studio): Launch the interactive Web Studio Dashboard and REST API
+- [`compute-worker`](#yt-clip-compute-worker): Serve renders for `--compute remote` (needs COMPUTE_WORKER_KEY and shared storage)
 
-### Global Syntax
-```bash
-python -m src.yt_clipping <COMMAND> [OPTIONS]
-# or when installed in environment:
-yt-clip <COMMAND> [OPTIONS]
+## `yt-clip`
+
+```text
+usage: yt-clip [-h]
+               {doctor,config,cleanup,channels,daemon,queue,dlq,quota,ingest,rights,autoprobe,run,clip,tts,jobs,preview,discovery,heatmap,trends,mcp-server,mcp,podcast,studio,compute-worker}
+               ...
+
+YouTube Clipping Intelligence Platform CLI
+
+positional arguments:
+  {doctor,config,cleanup,channels,daemon,queue,dlq,quota,ingest,rights,autoprobe,run,clip,tts,jobs,preview,discovery,heatmap,trends,mcp-server,mcp,podcast,studio,compute-worker}
+    doctor              Inspect and diagnose local platform dependencies and environment
+    config              Inspect and validate active application configuration
+    cleanup             Prune intermediate rendering chunks and cache artifacts
+    channels            Manage monitored YouTube creator channel registry
+    daemon              Run continuous background channel polling daemon
+    queue               Inspect priority job queue status
+    dlq                 Inspect and retry webhook dead-letter queue records
+    quota               Inspect daily YouTube Data API quota expenditure
+    ingest              Ingest and probe authorized video asset
+    rights              Inspect and register content rights
+    autoprobe           Autonomous end-to-end channel scan, virality evaluation, and clipping
+    run                 Run end-to-end clipping pipeline on authorized asset
+    clip                Run modular clipping pipeline with pluggable compute or dry-run inspection
+    tts                 Synthesize AI voiceover speech from text
+    jobs                List and inspect pipeline jobs
+    preview             Preview highlight candidates and scorecards without rendering
+    discovery           Simulate or query channel discovery and observed view velocity
+    heatmap             Analyze YouTube 'Most Replayed' retention curve & peak moments
+    trends              Analyze real-time video virality or official YouTube Trending Charts
+    mcp-server          Launch Model Context Protocol (MCP) JSON-RPC 2.0 stdio server
+    mcp                 Model Context Protocol management
+    podcast             Render broadcast-grade vertical Shorts from podcast footage
+    studio              Launch the interactive Web Studio Dashboard and REST API
+    compute-worker      Serve renders for `--compute remote` (needs COMPUTE_WORKER_KEY and shared
+                        storage)
+
+options:
+  -h, --help            show this help message and exit
 ```
 
----
+### `yt-clip doctor`
 
-### Command Inventory
+```text
+usage: yt-clip doctor [-h] [--db DB]
 
-#### `autoprobe`: Autonomous Channel Scan & End-to-End Clipping
-Unified workflow that scans a channel, calculates velocity, auto-registers attribution, and optionally renders vertical clips with HTML reports.
-```bash
-# Sweep channel uploads and calculate view velocity
-yt-clip autoprobe --channel "@HubermanLab" --max-videos 1
-
-# End-to-end auto-clipping with Hormozi kinetic captions and auto-layout framing:
-yt-clip autoprobe --channel "@Veritasium" --render --layout auto --subtitle-preset hormozi
-
-# End-to-end clipping with animated CTA overlay, pacing polish, and dedicated outro card:
-yt-clip autoprobe --channel "@Veritasium" --render --enable-cta --cta-text "Follow for more daily facts" --enable-polish --enable-outro-card --outro-channel-name "Veritasium"
-```
-**Arguments:**
-- `--channel` *(required, `str`)*: YouTube channel ID (`UC...`), `@handle`, or channel URL.
-- `--max-videos` *(optional, `int`, default: `1`)*: Maximum recent uploads to evaluate.
-- `--baseline` *(optional, `float`, default: `10000.0`)*: Channel baseline view velocity benchmark.
-- `--min-duration` *(optional, `float`, default: `15.0`)*: Minimum highlight duration in seconds.
-- `--max-duration` *(optional, `float`, default: `60.0`)*: Maximum highlight duration in seconds.
-- `--render` *(optional, `flag`)*: Enables full vertical 9:16 rendering.
-- `--layout` *(optional, choices: `auto`, `blur_background`, `crop_center`, `split_screen`, `active_speaker`, default: `auto`)*: Dynamic layout selection.
-- `--subtitle-preset` *(optional, choices: `hormozi`, `beast_bounce`, `neon_cyber`, `karaoke_gold`, `bold_social`, `karaoke`, `clean_editorial`, `classic`, default: `hormozi`)*: Subtitle style preset.
-- `--dry-run` / `--no-dry-run` *(optional, default: `True`)*: Simulates autopost delivery without live webhook dispatches.
-- `--db` *(optional, `str`, default: `data/jobs.db`)*: Path to SQLite jobs database.
-- `--output-dir` *(optional, `str`, default: `data/rendered_clips`)*: Directory for rendered clips and report.html.
-- `--enable-deadair-pruning` *(optional, `flag`, default: `False`)*: Enables DeadAirPruner micro-cuts (removes pauses >0.5s and filler words).
-- `--enable-broll` *(optional, `flag`, default: `False`)*: Enables BRollOverlayEngine stock video overlays.
-- `--broll-assets-dir` *(optional, `str`, default: `None`)*: Directory containing stock B-roll video assets (default: `assets/broll`).
-- `--enable-cta` *(optional, `flag`, default: `False`)*: Enables animated lower-third Call-to-Action overlay banner/pill.
-- `--cta-text` *(optional, `str`, default: `"Subscribe to this channel for more"`)*: CTA display text.
-- `--cta-timing` *(optional, choices: `end`, `intro`, `persistent`, default: `end`)*: Timing window for CTA appearance.
-- `--cta-style` *(optional, choices: `modern_pill`, `neon_banner`, `minimal`, default: `modern_pill`)*: Visual style preset.
-- `--cta-margin-bottom` *(optional, `int`, default: `440`)*: Safe-zone bottom margin in px for CTA overlay placement.
-- `--enable-outro-card` *(optional, `flag`, default: `False`)*: Enable dedicated animated outro frame with subscribe sequence and soft zen notification chime.
-- `--outro-duration` *(optional, `float`, default: `2.5`)*: Duration of the dedicated outro card in seconds.
-- `--outro-channel-name` *(optional, `str`, default: `None`)*: Channel or brand name to display on the outro card.
-- `--enable-polish` / `--no-enable-polish` *(optional, default: `True`)*: Enables broadcast hook pacing polish (dead-air trimming to ~0.10s) and anti-pop audio fades.
-
----
-
-#### `run`: Full Pipeline Execution on Authorized Video
-Executes the full pipeline for a verified video from highlight selection through rendering and publishing.
-```bash
-yt-clip run --video-id rsOiZE19RVo --layout active_speaker --subtitle-preset hormozi --enable-outro-card
-```
-**Arguments:**
-- `--video-id` *(required, `str`)*: 11-character YouTube video ID.
-- `--min-duration` *(optional, `float`, default: `15.0`)*: Minimum highlight duration in seconds.
-- `--max-duration` *(optional, `float`, default: `60.0`)*: Maximum highlight duration in seconds.
-- `--dry-run` / `--no-dry-run` *(optional, default: `True`)*: Simulates autopost delivery without webhook dispatches.
-- `--layout` *(optional, choices: `blur_background`, `crop_center`, `split_screen`, `active_speaker`, default: `blur_background`)*:
-  - `blur_background`: Fits widescreen 16:9 across 1080px with Gaussian-blurred backdrop.
-  - `active_speaker`: YuNet facial detection with kinematic trajectory tracking.
-  - `crop_center`: Direct 9:16 center crop (`607.5x1080` scaled to `1080x1920`).
-  - `split_screen`: Dual 9:8 vertical stack for multi-subject footage.
-- `--subtitle-preset` *(optional, choices: `hormozi`, `beast_bounce`, `neon_cyber`, `karaoke_gold`, `bold_social`, `karaoke`, `clean_editorial`, `classic`, default: `hormozi`)*: Subtitle styling preset.
-- `--threshold` *(optional, `float`, default: `65.0`)*: Score threshold for auto-approval.
-- `--gpu` *(optional, `flag`)*: Enables NVIDIA NVENC (`h264_nvenc`) hardware acceleration.
-- `--vcodec` *(optional, choices: `libx264`, `h264_nvenc`, `hevc_nvenc`, default: `libx264`)*: Video encoder codec.
-- `--output-dir` *(optional, `str`, default: `data/rendered_clips`)*: Directory for rendered clips.
-- `--enable-deadair-pruning` *(optional, `flag`, default: `False`)*: Removes pauses >0.5s and conversational fillers.
-- `--enable-broll` *(optional, `flag`, default: `False`)*: Contextual B-roll video overlay.
-- `--broll-assets-dir` *(optional, `str`, default: `None`)*: Directory containing stock B-roll assets.
-- `--enable-cta` *(optional, `flag`, default: `False`)*: Burns animated lower-third Call-to-Action overlay into video.
-- `--cta-text` *(optional, `str`, default: `"Subscribe to this channel for more"`)*: CTA display text.
-- `--cta-timing` *(optional, choices: `end`, `intro`, `persistent`, default: `end`)*: Timing window for CTA appearance.
-- `--cta-style` *(optional, choices: `modern_pill`, `neon_banner`, `minimal`, default: `modern_pill`)*: Visual style preset.
-- `--cta-margin-bottom` *(optional, `int`, default: `440`)*: Safe-zone bottom margin in px for CTA placement.
-- `--enable-outro-card` *(optional, `flag`, default: `False`)*: Enable dedicated animated outro frame with subscribe sequence and soft zen notification chime.
-- `--outro-duration` *(optional, `float`, default: `2.5`)*: Duration of the dedicated outro card in seconds.
-- `--outro-channel-name` *(optional, `str`, default: `None`)*: Channel or brand name to display on the outro card.
-- `--enable-polish` / `--no-enable-polish` *(optional, default: `True`)*: Broadcast hook pacing polish and anti-pop audio fades.
-
----
-
-#### `preview`: Fast Highlight Inspection (No Render)
-Scores highlights, displays hook and payoff metrics, and outputs suggested bounds without launching FFmpeg.
-```bash
-yt-clip preview --video-id rsOiZE19RVo --min-duration 20.0 --max-duration 45.0
-```
-**Arguments:**
-- `--video-id` *(required, `str`)*: Video ID to inspect.
-- `--min-duration` *(optional, `float`, default: `15.0`)*: Minimum highlight duration.
-- `--max-duration` *(optional, `float`, default: `60.0`)*: Maximum highlight duration.
-
----
-
-#### `podcast`: Broadcast-Grade Podcast Split-Screen Rendering
-Renders broadcast-grade 9:8 stacked vertical Shorts from multi-speaker podcast footage.
-```bash
-yt-clip podcast --source "data/assets/interview.mp4" --out "data/rendered_clips/podcast.mp4" --duration 30.0 --mode hybrid --host-side left
-```
-**Arguments:**
-- `--source`, `-s` *(required, `str`)*: Path to input podcast widescreen video.
-- `--out`, `-o` *(required, `str`)*: Destination path for rendered 9:16 vertical MP4.
-- `--start` *(optional, `float`, default: `0.0`)*: Start offset in seconds.
-- `--duration`, `-d` *(optional, `float`, default: `30.0`)*: Clip duration in seconds.
-- `--mode`, `-m` *(optional, choices: `hybrid`, `stacked_always`, default: `hybrid`)*: Visual layout mode.
-- `--host-side` *(optional, choices: `left`, `right`, default: `left`)*: Host seat position in wide shot.
-- `--preview` *(optional, `flag`)*: Fast preview mode (540x960 ultrafast resolution).
-- `--no-subtitles` *(optional, `flag`)*: Disable subtitle burning.
-- `--divider-thickness` *(optional, `int`, default: `4`)*: Split-screen divider bar thickness in pixels.
-- `--divider-color` *(optional, `str`, default: `"0x202020"`)*: Split-screen divider bar color in hex format.
-- `--enable-cta` *(optional, `flag`)*: Overlay animated Call-to-Action with safe-zone clearance above/below divider.
-- `--cta-text` *(optional, `str`, default: `"Subscribe to this channel for more"`)*: Custom CTA text.
-- `--cta-timing` *(optional, choices: `end`, `intro`, `persistent`, default: `end`)*: CTA appearance timing.
-- `--cta-style` *(optional, choices: `modern_pill`, `neon_banner`, `minimal`, default: `modern_pill`)*: CTA style preset.
-
----
-
-#### `rights`: Rights Audit Ledger Management
-Registers and inspects permissions in the compliance ledger.
-```bash
-# Register authorized asset
-yt-clip rights register --video-id rsOiZE19RVo --basis OPERATOR_ASSET --owner "Creator Name" --proof "AGREEMENT-001"
-
-# Verify asset status
-yt-clip rights check --video-id rsOiZE19RVo
-```
-**Subcommands:**
-- `rights register`:
-  - `--video-id` *(required, `str`)*: YouTube Video ID.
-  - `--basis` *(required, choices: `OWNED`, `EXPLICIT_PERMISSION`, `CREATIVE_COMMONS`, `OPERATOR_ASSET`)*: Legal basis.
-  - `--owner` *(required, `str`)*: Content owner or creator name.
-  - `--license-url` *(optional, `str`, default: `""`)*: License documentation URL.
-  - `--proof` *(optional, `str`, default: `""`)*: Proof reference / agreement ID.
-  - `--valid-until` *(optional, `str`, default: `None`)*: Expiration date (ISO 8601).
-  - `--notes` *(optional, `str`, default: `""`)*: Audit rationale.
-  - `--ledger` *(optional, `str`, default: `data/rights_ledger.json`)*: Path to rights ledger.
-- `rights check`:
-  - `--video-id` *(required, `str`)*: YouTube Video ID.
-  - `--ledger` *(optional, `str`, default: `data/rights_ledger.json`)*: Path to rights ledger.
-
----
-
-#### `channels`: Creator Channel Registry Management
-```bash
-# Add creator
-yt-clip channels add --channel-id UC2D2CMWXMOVWx7giW1n3LIg --name "Huberman Lab" --handle "@hubermanlab" --baseline 150000
-
-# List monitored creators
-yt-clip channels list --all
-
-# Deactivate creator
-yt-clip channels remove --channel-id UC2D2CMWXMOVWx7giW1n3LIg
-```
-**Subcommands:**
-- `channels add`: `--channel-id` (req), `--name` (req), `--handle`, `--url`, `--baseline` (default: 10000.0), `--db` (default: `data/jobs.db`).
-- `channels list`: `--all` (include inactive), `--db` (default: `data/jobs.db`).
-- `channels remove`: `--channel-id` (req), `--db` (default: `data/jobs.db`).
-
----
-
-#### `doctor`: Platform Health & Diagnostics
-Inspects and diagnoses local dependencies, FFmpeg codecs, hardware acceleration, and SQLite connectivity.
-```bash
-yt-clip doctor --db data/jobs.db
-```
-**Arguments:**
-- `--db` *(optional, `str`, default: `data/jobs.db`)*: Path to SQLite jobs database.
-
----
-
-#### `config`: Configuration Inspection & Validation
-```bash
-yt-clip config validate
-```
-**Subcommands:**
-- `config validate`: Validates active environment variables against schema and outputs safe masked configuration summary.
-
----
-
-#### `cleanup`: Storage Lifecycle Pruner
-Prunes intermediate rendering chunks, stale temp files, and expired cache artifacts.
-```bash
-yt-clip cleanup --days 7 --dry-run
-yt-clip cleanup --temp-only --no-dry-run
-```
-**Arguments:**
-- `--days` *(optional, `int`, default: `7`)*: Retention threshold in days.
-- `--temp-only` *(optional, `flag`)*: Clean only temporary rendering directories.
-- `--dry-run` / `--no-dry-run` *(optional, default: `True`)*: Preview deletions without executing.
-
----
-
-#### `daemon`: Background Continuous Polling Daemon
-Runs the continuous background channel polling service.
-```bash
-yt-clip daemon --interval 300 --max-iterations 10
-```
-**Arguments:**
-- `--interval` *(optional, `int`, default: `300`)*: Polling cycle interval in seconds.
-- `--max-iterations` *(optional, `int`, default: `None`)*: Stop after N iterations (for testing).
-
----
-
-#### `queue`: Priority Job Queue Telemetry & 24/7 Worker
-```bash
-# Check queue status and worker lease state
-yt-clip queue status --db data/jobs.db
-
-# Launch 24/7 continuous background queue worker
-yt-clip queue worker --db data/jobs.db --poll-interval 5.0
-```
-**Subcommands:**
-- `queue status`: Displays active queue size, priority breakdown, and worker lease status.
-- `queue worker`: Continuous 24/7 worker process leasing and executing pending clipping jobs. Options: `--db` (default: `data/jobs.db`), `--poll-interval` (default: `5.0`), `--max-jobs` (optional exit limit), `--output-dir` (default: `data/rendered_clips`).
-
----
-
-#### `dlq`: Webhook Dead-Letter Queue Management
-Inspects and retries failed autopost webhook dispatches.
-```bash
-yt-clip dlq list
-yt-clip dlq retry --item-id <ITEM_UUID>
-```
-**Subcommands:**
-- `dlq list`: Lists failed webhook delivery records.
-- `dlq retry`: `--item-id` *(required, `str`)*: Retries delivery for a specific dead-letter record.
-
----
-
-#### `quota`: YouTube Data API v3 Quota Expenditure
-Displays today's quota expenditure, remaining quota units, and cost breakdown.
-```bash
-yt-clip quota status
-```
-**Subcommands:**
-- `quota status`: Shows daily quota usage (budget: 10,000 units/day).
-
----
-
-#### `ingest`: Media Asset Ingestion & Header Probe
-Downloads or verifies authorized media asset and inspects stream headers.
-```bash
-yt-clip ingest --video-id rsOiZE19RVo --ledger data/rights_ledger.json
-```
-**Arguments:**
-- `--video-id` *(required, `str`)*: Video ID or YouTube URL to ingest.
-- `--ledger` *(optional, `str`, default: `data/rights_ledger.json`)*: Path to rights ledger.
-- `--assets-dir` *(optional, `str`, default: `data/assets`)*: Directory for source assets.
-- `--db` *(optional, `str`, default: `data/jobs.db`)*: Path to SQLite database.
-
----
-
-#### `jobs`: SQLite WAL Journal & Pipeline Status
-Lists queued, running, succeeded, or failed jobs.
-```bash
-yt-clip jobs --status SUCCEEDED --db data/jobs.db
-```
-**Arguments:**
-- `--status` *(optional, choices: `PENDING`, `IN_PROGRESS`, `SUCCEEDED`, `FAILED`, `RETRY_PENDING`)*: Filter by status.
-- `--db` *(optional, `str`, default: `data/jobs.db`)*: Path to SQLite jobs database.
-
----
-
-#### `tts`: Voiceover Speech Synthesis
-Synthesizes speech audio tracks using local Edge-TTS or offline fallbacks.
-```bash
-yt-clip tts --text "Welcome back to the channel" --voice "en-US-ChristopherNeural" --output "data/assets/sample.mp3"
-```
-**Arguments:**
-- `--text` *(required, `str`)*: Text to synthesize.
-- `--voice` *(optional, `str`, default: `"en-US-ChristopherNeural"`)*: Neural voice name (`christopher`, `jenny`, `guy`, `aria`, `eric`).
-- `--output` *(optional, `str`, default: auto-generated cache path)*: Output audio file path (.mp3/.wav).
-
----
-
-#### `discovery`: Metric Discovery & Velocity Simulation
-```bash
-yt-clip discovery --channel-id UC_sample --avg-views 50000 --views 125000 --duration 720.0
-```
-**Arguments:**
-- `--channel-id`, `--channel-name`, `--avg-views`, `--sample-video-id`, `--sample-title`, `--views`, `--duration`.
-
----
-
-#### `heatmap`: Audience Retention Curve & ASCII Waveform
-Extracts and visualizes the crowd-sourced replay curve.
-```bash
-yt-clip heatmap --video-id rsOiZE19RVo --visual
-```
-**Arguments:**
-- `--video-id` *(required, `str`)*: YouTube Video ID.
-- `--visual` *(optional, `flag`)*: Renders terminal ASCII retention waveform.
-- `--cache-dir` *(optional, `str`, default: `data/heatmaps`)*: Cache directory.
-
----
-
-#### `trends`: YouTube Macro Trends & Velocity
-Queries regional trending charts or evaluates individual video virality velocity.
-```bash
-yt-clip trends --chart popular --region US --limit 10
-yt-clip trends --video-id rsOiZE19RVo
-```
-**Arguments:**
-- `--video-id`: Video ID to evaluate.
-- `--chart` *(choices: `popular`)*: Fetch official YouTube Trending chart.
-- `--region` *(default: `US`)*: ISO 3166-1 alpha-2 region code.
-- `--category`: YouTube Video Category ID.
-- `--limit` *(default: `10`)*: Maximum trending videos to display.
-
----
-
-#### `mcp-server` & `mcp serve`: Native Model Context Protocol Server
-Launches the MCP JSON-RPC 2.0 stdio server for agentic LLM orchestration.
-```bash
-yt-clip mcp-server --log-level INFO
-# or alias:
-yt-clip mcp serve --log-level INFO
-```
-**Arguments:**
-- `--db` *(optional, default: `data/jobs.db`)*: Path to SQLite jobs database.
-- `--assets-dir` *(optional, default: `data/assets`)*: Source assets directory.
-- `--transcripts-dir` *(optional, default: `data/transcripts`)*: Transcripts directory.
-- `--output-dir` *(optional, default: `data/rendered_clips`)*: Rendered output directory.
-- `--log-level` *(optional, choices: `DEBUG`, `INFO`, `WARNING`, `ERROR`, default: `INFO`)*: Stderr logging level.
-
----
-
-## 2. Channel Watcher CLI (`channel_watcher.py` / `channel-watcher`)
-
-Manages the registry of monitored creators, channel policies, and triggers instant manual discovery scans.
-
-### Syntax
-```bash
-python channel_watcher.py <SUBCOMMAND> [OPTIONS]
-# or
-channel-watcher <SUBCOMMAND> [OPTIONS]
+options:
+  -h, --help  show this help message and exit
+  --db DB     Path to SQLite jobs database
 ```
 
-### Subcommands
-- `add`: `python channel_watcher.py add @hubermanlab --baseline 150000 --policy OPEN_AFFILIATE`
-  - `identifier` *(required)*: `@handle`, channel URL, or canonical ID (`UC...`).
-  - `--baseline` *(default: `20000`)*: Historical baseline view benchmark.
-  - `--policy` *(choices: `OPEN_AFFILIATE`, `CREATIVE_COMMONS`, `PARTNER_PROGRAM`, `STRICT_COPYRIGHT`, default: `OPEN_AFFILIATE`)*.
-- `list`: `python channel_watcher.py list`
-- `scan`: `python channel_watcher.py scan` (Immediate live RSS discovery sweep).
-- `test-feed`: `python channel_watcher.py test-feed @hubermanlab` (Validates live feed connectivity without saving).
-- `pause`: `python channel_watcher.py pause UC2D2CMWXMOVWx7giW1n3LIg`
-- `resume`: `python channel_watcher.py resume UC2D2CMWXMOVWx7giW1n3LIg`
-- `remove`: `python channel_watcher.py remove UC2D2CMWXMOVWx7giW1n3LIg`
+### `yt-clip config`
 
----
+```text
+usage: yt-clip config [-h] {validate} ...
 
-## 3. Pinger Daemon CLI (`pinger_daemon.py` / `pinger-daemon`)
+positional arguments:
+  {validate}
+    validate  Validate environment variables and print active config
 
-Runs continuous background monitoring or single-sweep cron jobs.
-
-### Syntax
-```bash
-python pinger_daemon.py [OPTIONS]
-# or
-pinger-daemon [OPTIONS]
+options:
+  -h, --help  show this help message and exit
 ```
 
-### Options
-- `--interval <SECONDS>` *(default: `300`)*: Sleep duration between discovery sweeps.
-- `--cycles <COUNT>` *(optional)*: Maximum poll cycles before halting (ideal for scheduled cron jobs).
-- `--websub`: Starts background HTTP server for WebSub push alerts.
-- `--websub-port <PORT>` *(default: `8088`)*: Port for WebSub HTTP listener.
+#### `yt-clip config validate`
 
----
+```text
+usage: yt-clip config validate [-h]
 
-## 4. Standalone Podcast Short Maker CLI (`python -m yt_clipping.podcast.cli`)
-
-Dedicated standalone CLI for generating broadcast-quality 9:8 stacked split-screen vertical Shorts.
-
-### Syntax
-```bash
-python -m yt_clipping.podcast.cli [OPTIONS]
+options:
+  -h, --help  show this help message and exit
 ```
-- `--source`, `-s` *(required)*: Path to input podcast widescreen video.
-- `--out`, `-o` *(required)*: Destination path for rendered 9:16 vertical MP4.
-- `--start` *(default: `0.0`)*: Start offset in seconds.
-- `--duration`, `-d` *(default: `30.0`)*: Clip duration in seconds.
-- `--mode`, `-m` *(choices: `hybrid`, `stacked_always`, default: `hybrid`)*: Layout mode.
-- `--host-side` *(choices: `left`, `right`, default: `left`)*: Side where host sits in wide shot.
-- `--preview` *(flag)*: Fast preview mode (540x960 ultrafast resolution).
-- `--no-subtitles` *(flag)*: Disable subtitle burning.
+
+### `yt-clip cleanup`
+
+```text
+usage: yt-clip cleanup [-h] [--days DAYS] [--temp-only] [--dry-run | --no-dry-run]
+
+options:
+  -h, --help            show this help message and exit
+  --days DAYS           Retention period in days (default: 7)
+  --temp-only           Clean only temporary rendering files
+  --dry-run, --no-dry-run
+                        Simulate cleanup without deleting (default true)
+```
+
+### `yt-clip channels`
+
+```text
+usage: yt-clip channels [-h] {add,list,remove} ...
+
+positional arguments:
+  {add,list,remove}
+    add              Add or update monitored channel
+    list             List monitored channels
+    remove           Deactivate monitored channel
+
+options:
+  -h, --help         show this help message and exit
+```
+
+#### `yt-clip channels add`
+
+```text
+usage: yt-clip channels add [-h] --channel-id CHANNEL_ID --name NAME [--handle HANDLE] [--url URL]
+                            [--baseline BASELINE] [--db DB]
+
+options:
+  -h, --help            show this help message and exit
+  --channel-id CHANNEL_ID
+                        Canonical YouTube channel ID (UC...)
+  --name NAME           Creator or channel name
+  --handle HANDLE       Channel handle (@creator)
+  --url URL             Channel URL
+  --baseline BASELINE   Baseline view benchmark
+  --db DB               Path to SQLite database
+```
+
+#### `yt-clip channels list`
+
+```text
+usage: yt-clip channels list [-h] [--all] [--db DB]
+
+options:
+  -h, --help  show this help message and exit
+  --all       Include inactive channels
+  --db DB     Path to SQLite database
+```
+
+#### `yt-clip channels remove`
+
+```text
+usage: yt-clip channels remove [-h] --channel-id CHANNEL_ID [--db DB]
+
+options:
+  -h, --help            show this help message and exit
+  --channel-id CHANNEL_ID
+                        Channel ID or handle to remove
+  --db DB               Path to SQLite database
+```
+
+### `yt-clip daemon`
+
+```text
+usage: yt-clip daemon [-h] [--interval INTERVAL] [--max-iterations MAX_ITERATIONS]
+
+options:
+  -h, --help            show this help message and exit
+  --interval INTERVAL   Polling cycle interval in seconds (default: 300)
+  --max-iterations MAX_ITERATIONS
+                        Stop after N cycles (for testing)
+```
+
+### `yt-clip queue`
+
+```text
+usage: yt-clip queue [-h] {status,worker} ...
+
+positional arguments:
+  {status,worker}
+    status         Display job queue status and counts
+    worker         Run 24/7 background job queue worker
+
+options:
+  -h, --help       show this help message and exit
+```
+
+#### `yt-clip queue status`
+
+```text
+usage: yt-clip queue status [-h] [--db DB]
+
+options:
+  -h, --help  show this help message and exit
+  --db DB     Path to SQLite jobs database
+```
+
+#### `yt-clip queue worker`
+
+```text
+usage: yt-clip queue worker [-h] [--db DB] [--poll-interval POLL_INTERVAL] [--max-jobs MAX_JOBS]
+                            [--output-dir OUTPUT_DIR]
+
+options:
+  -h, --help            show this help message and exit
+  --db DB               Path to SQLite jobs database
+  --poll-interval POLL_INTERVAL
+                        Poll interval in seconds
+  --max-jobs MAX_JOBS   Max jobs to process before exiting (optional)
+  --output-dir OUTPUT_DIR
+                        Output directory for rendered clips
+```
+
+### `yt-clip dlq`
+
+```text
+usage: yt-clip dlq [-h] {list,retry} ...
+
+positional arguments:
+  {list,retry}
+    list        List failed webhook deliveries
+    retry       Retry delivery for a dead-letter item
+
+options:
+  -h, --help    show this help message and exit
+```
+
+#### `yt-clip dlq list`
+
+```text
+usage: yt-clip dlq list [-h] [--db DB]
+
+options:
+  -h, --help  show this help message and exit
+  --db DB     Path to SQLite database
+```
+
+#### `yt-clip dlq retry`
+
+```text
+usage: yt-clip dlq retry [-h] --item-id ITEM_ID [--db DB]
+
+options:
+  -h, --help         show this help message and exit
+  --item-id ITEM_ID  DLQ Item ID to retry
+  --db DB            Path to SQLite database
+```
+
+### `yt-clip quota`
+
+```text
+usage: yt-clip quota [-h] {status} ...
+
+positional arguments:
+  {status}
+    status    Show today's quota usage, limits, and cost control
+
+options:
+  -h, --help  show this help message and exit
+```
+
+#### `yt-clip quota status`
+
+```text
+usage: yt-clip quota status [-h] [--db DB]
+
+options:
+  -h, --help  show this help message and exit
+  --db DB     Path to SQLite database
+```
+
+### `yt-clip ingest`
+
+```text
+usage: yt-clip ingest [-h] --video-id VIDEO_ID [--ledger LEDGER] [--assets-dir ASSETS_DIR]
+                      [--db DB]
+
+options:
+  -h, --help            show this help message and exit
+  --video-id VIDEO_ID   Video ID or URL to ingest
+  --ledger LEDGER       Path to rights ledger
+  --assets-dir ASSETS_DIR
+                        Directory for source assets
+  --db DB               Path to SQLite database
+```
+
+### `yt-clip rights`
+
+```text
+usage: yt-clip rights [-h] {register,check,revoke,audit} ...
+
+positional arguments:
+  {register,check,revoke,audit}
+    register            Register verified rights for a video
+    check               Check rights status for a video
+    revoke              Revoke rights for a video and cancel pending jobs
+    audit               Display immutable rights audit history
+
+options:
+  -h, --help            show this help message and exit
+```
+
+#### `yt-clip rights register`
+
+```text
+usage: yt-clip rights register [-h] --video-id VIDEO_ID --basis
+                               {OWNED,EXPLICIT_PERMISSION,CREATIVE_COMMONS,VERIFIED_LICENSE,COMMENTARY_TRANSFORM}
+                               --owner OWNER [--license-url LICENSE_URL] [--proof PROOF]
+                               [--valid-until VALID_UNTIL] [--notes NOTES] [--ledger LEDGER]
+
+options:
+  -h, --help            show this help message and exit
+  --video-id VIDEO_ID   YouTube Video ID
+  --basis {OWNED,EXPLICIT_PERMISSION,CREATIVE_COMMONS,VERIFIED_LICENSE,COMMENTARY_TRANSFORM}
+  --owner OWNER         Content owner or creator name
+  --license-url LICENSE_URL
+                        License documentation URL
+  --proof PROOF         Proof reference / agreement ID
+  --valid-until VALID_UNTIL
+                        Expiration date (ISO 8601)
+  --notes NOTES         Audit rationale
+  --ledger LEDGER       Path to rights ledger
+```
+
+#### `yt-clip rights check`
+
+```text
+usage: yt-clip rights check [-h] --video-id VIDEO_ID [--ledger LEDGER]
+
+options:
+  -h, --help           show this help message and exit
+  --video-id VIDEO_ID  YouTube Video ID
+  --ledger LEDGER      Path to rights ledger
+```
+
+#### `yt-clip rights revoke`
+
+```text
+usage: yt-clip rights revoke [-h] --video-id VIDEO_ID --reason REASON [--actor ACTOR]
+                             [--ledger LEDGER] [--db DB]
+
+options:
+  -h, --help           show this help message and exit
+  --video-id VIDEO_ID  YouTube Video ID
+  --reason REASON      Mandatory revocation rationale
+  --actor ACTOR        Operator identity
+  --ledger LEDGER      Path to rights ledger
+  --db DB              Path to SQLite database
+```
+
+#### `yt-clip rights audit`
+
+```text
+usage: yt-clip rights audit [-h] [--video-id VIDEO_ID] [--ledger LEDGER] [--db DB]
+
+options:
+  -h, --help           show this help message and exit
+  --video-id VIDEO_ID  Optional filter by Video ID
+  --ledger LEDGER      Path to rights ledger
+  --db DB              Path to SQLite database
+```
+
+### `yt-clip autoprobe`
+
+```text
+usage: yt-clip autoprobe [-h] --channel CHANNEL [--max-videos MAX_VIDEOS] [--baseline BASELINE]
+                         [--min-duration MIN_DURATION] [--max-duration MAX_DURATION] [--render]
+                         [--layout {auto,blur_background,crop_center,split_screen,active_speaker}]
+                         [--subtitle-preset {hormozi,beast_bounce,neon_cyber,karaoke_gold,bold_social,karaoke,clean_editorial,classic}]
+                         [--dry-run | --no-dry-run] [--db DB] [--output-dir OUTPUT_DIR]
+                         [--enable-deadair-pruning] [--enable-broll]
+                         [--broll-assets-dir BROLL_ASSETS_DIR] [--enable-cta]
+                         [--cta-text CTA_TEXT] [--cta-timing {end,intro,persistent}]
+                         [--cta-style {modern_pill,neon_banner,minimal}]
+                         [--cta-margin-bottom CTA_MARGIN_BOTTOM] [--enable-outro-card]
+                         [--outro-duration OUTRO_DURATION]
+                         [--outro-channel-name OUTRO_CHANNEL_NAME]
+                         [--enable-polish | --no-enable-polish]
+                         [--adaptive-layout | --no-adaptive-layout]
+
+options:
+  -h, --help            show this help message and exit
+  --channel CHANNEL     YouTube channel ID, @handle, or URL
+  --max-videos MAX_VIDEOS
+                        Max recent uploads to evaluate (default: 1)
+  --baseline BASELINE   Channel baseline view velocity benchmark
+  --min-duration MIN_DURATION
+                        Minimum highlight clip duration in seconds (default: 15.0)
+  --max-duration MAX_DURATION
+                        Maximum highlight clip duration in seconds (default: 60.0)
+  --render              Render top candidate to vertical 9:16 short
+  --layout {auto,blur_background,crop_center,split_screen,active_speaker}
+                        Visual layout profile (default auto)
+  --subtitle-preset {hormozi,beast_bounce,neon_cyber,karaoke_gold,bold_social,karaoke,clean_editorial,classic}
+                        Subtitle aesthetic preset
+  --dry-run, --no-dry-run
+                        Dry-run autopost handoff simulation (default true)
+  --db DB               Path to SQLite database
+  --output-dir OUTPUT_DIR
+                        Directory for rendered clips and report.html
+  --enable-deadair-pruning
+                        Enable DeadAirPruner micro-cuts during rendering (removes pauses >0.5s and
+                        filler words)
+  --enable-broll        Enable BRollOverlayEngine stock video overlays during rendering
+  --broll-assets-dir BROLL_ASSETS_DIR
+                        Directory containing stock B-roll video assets (default: assets/broll)
+  --enable-cta          Enable animated lower-third Call-to-Action overlay
+  --cta-text CTA_TEXT   Call-to-Action display text
+  --cta-timing {end,intro,persistent}
+                        Call-to-Action display timing window
+  --cta-style {modern_pill,neon_banner,minimal}
+                        Call-to-Action visual style preset
+  --cta-margin-bottom CTA_MARGIN_BOTTOM
+                        Safe-zone bottom margin in px for CTA overlay placement (default: 440)
+  --enable-outro-card   Enable dedicated animated outro frame with subscribe sequence and bell
+                        chime sound
+  --outro-duration OUTRO_DURATION
+                        Duration of the dedicated outro card in seconds (default: 2.5)
+  --outro-channel-name OUTRO_CHANNEL_NAME
+                        Channel or brand name to display on the outro card
+  --enable-polish, --no-enable-polish
+                        Enable broadcast hook pacing and anti-pop audio transitions (default true)
+  --adaptive-layout, --no-adaptive-layout
+                        active_speaker/auto: show the full frame on shots without a face or
+                        person, such as screenshots and charts (default true)
+```
+
+### `yt-clip run`
+
+```text
+usage: yt-clip run [-h] --video-id VIDEO_ID [--max-clips MAX_CLIPS] [--min-duration MIN_DURATION]
+                   [--max-duration MAX_DURATION] [--dry-run | --no-dry-run]
+                   [--layout {auto,blur_background,crop_center,split_screen,active_speaker}]
+                   [--subtitle-preset {hormozi,beast_bounce,neon_cyber,karaoke_gold,bold_social,karaoke,clean_editorial,classic}]
+                   [--threshold THRESHOLD] [--gpu] [--vcodec {libx264,h264_nvenc,hevc_nvenc}]
+                   [--output-dir OUTPUT_DIR] [--autopost-mode {watched_folder,webhook,omnipost}]
+                   [--omnipost-url OMNIPOST_URL] [--omnipost-key OMNIPOST_KEY]
+                   [--omnipost-platforms OMNIPOST_PLATFORMS] [--enable-deadair-pruning]
+                   [--enable-broll] [--broll-assets-dir BROLL_ASSETS_DIR] [--enable-cta]
+                   [--cta-text CTA_TEXT] [--cta-timing {end,intro,persistent}]
+                   [--cta-style {modern_pill,neon_banner,minimal}]
+                   [--cta-margin-bottom CTA_MARGIN_BOTTOM] [--enable-outro-card]
+                   [--outro-duration OUTRO_DURATION] [--outro-channel-name OUTRO_CHANNEL_NAME]
+                   [--enable-polish | --no-enable-polish]
+                   [--adaptive-layout | --no-adaptive-layout] [--compute {local,remote}]
+                   [--inspect-plan]
+
+options:
+  -h, --help            show this help message and exit
+  --video-id VIDEO_ID   Video ID to process
+  --max-clips MAX_CLIPS
+                        Number of viral clips to extract and render from video (e.g. 3, 5)
+  --min-duration MIN_DURATION
+                        Minimum highlight clip duration in seconds (default: 15.0)
+  --max-duration MAX_DURATION
+                        Maximum highlight clip duration in seconds (default: 60.0)
+  --dry-run, --no-dry-run
+                        Simulate autopost handoff (default true)
+  --layout {auto,blur_background,crop_center,split_screen,active_speaker}
+                        Visual layout profile (auto picks per clip from face tracking)
+  --subtitle-preset {hormozi,beast_bounce,neon_cyber,karaoke_gold,bold_social,karaoke,clean_editorial,classic}
+                        Subtitle animation and aesthetic styling preset
+  --threshold THRESHOLD
+                        Score threshold for auto-approval
+  --gpu                 Enable NVIDIA NVENC GPU hardware acceleration
+  --vcodec {libx264,h264_nvenc,hevc_nvenc}
+                        Video encoder codec
+  --output-dir OUTPUT_DIR
+                        Directory for rendered clips
+  --autopost-mode {watched_folder,webhook,omnipost}
+                        Autopost handoff distribution mode (default: watched_folder)
+  --omnipost-url OMNIPOST_URL
+                        Base URL for OmniPost social publishing engine (default:
+                        http://localhost:3300)
+  --omnipost-key OMNIPOST_KEY
+                        API Secret Key for OmniPost authentication
+  --omnipost-platforms OMNIPOST_PLATFORMS
+                        Target social platforms (e.g. youtube,instagram,facebook,linkedin)
+  --enable-deadair-pruning
+                        Enable DeadAirPruner micro-cuts during rendering (removes pauses >0.5s and
+                        filler words)
+  --enable-broll        Enable BRollOverlayEngine stock video overlays during rendering
+  --broll-assets-dir BROLL_ASSETS_DIR
+                        Directory containing stock B-roll video assets (default: assets/broll)
+  --enable-cta          Enable animated lower-third Call-to-Action overlay
+  --cta-text CTA_TEXT   Call-to-Action display text
+  --cta-timing {end,intro,persistent}
+                        Call-to-Action display timing window
+  --cta-style {modern_pill,neon_banner,minimal}
+                        Call-to-Action visual style preset
+  --cta-margin-bottom CTA_MARGIN_BOTTOM
+                        Safe-zone bottom margin in px for CTA overlay placement (default: 440)
+  --enable-outro-card   Enable dedicated animated outro frame with subscribe sequence and bell
+                        chime sound
+  --outro-duration OUTRO_DURATION
+                        Duration of the dedicated outro card in seconds (default: 2.5)
+  --outro-channel-name OUTRO_CHANNEL_NAME
+                        Channel or brand name to display on the outro card
+  --enable-polish, --no-enable-polish
+                        Enable broadcast hook pacing and anti-pop audio transitions (default true)
+  --adaptive-layout, --no-adaptive-layout
+                        active_speaker/auto: show the full frame on shots without a face or
+                        person, such as screenshots and charts (default true)
+  --compute {local,remote}
+                        Execution target compute provider (default: local or COMPUTE_PROVIDER env)
+  --inspect-plan        Inspect JobPlan JSON specification without rendering
+```
+
+### `yt-clip clip`
+
+```text
+usage: yt-clip clip [-h] --video-id VIDEO_ID [--compute {local,remote}] [--dry-run]
+                    [--inspect-plan] [--publish] [--max-clips MAX_CLIPS]
+                    [--min-duration MIN_DURATION] [--max-duration MAX_DURATION]
+                    [--layout {auto,blur_background,crop_center,split_screen,active_speaker}]
+                    [--subtitle-preset {hormozi,beast_bounce,neon_cyber,karaoke_gold,bold_social,karaoke,clean_editorial,classic}]
+                    [--threshold THRESHOLD] [--gpu] [--vcodec {libx264,h264_nvenc,hevc_nvenc}]
+                    [--output-dir OUTPUT_DIR] [--enable-deadair-pruning] [--enable-broll]
+                    [--broll-assets-dir BROLL_ASSETS_DIR] [--enable-cta] [--cta-text CTA_TEXT]
+                    [--cta-timing {end,intro,persistent}]
+                    [--cta-style {modern_pill,neon_banner,minimal}]
+                    [--cta-margin-bottom CTA_MARGIN_BOTTOM] [--enable-outro-card]
+                    [--outro-duration OUTRO_DURATION] [--outro-channel-name OUTRO_CHANNEL_NAME]
+                    [--enable-polish | --no-enable-polish]
+                    [--adaptive-layout | --no-adaptive-layout]
+
+options:
+  -h, --help            show this help message and exit
+  --video-id VIDEO_ID   Video ID to process
+  --compute {local,remote}
+                        Execution target compute provider (default: local or COMPUTE_PROVIDER env)
+  --dry-run             Generate JobPlan and output inspectable JSON without rendering
+  --inspect-plan        Inspect JobPlan JSON specification without rendering
+  --publish             Deliver the rendered clip for real (default: simulate the handoff)
+  --max-clips MAX_CLIPS
+                        Number of viral clips to extract and render (default: 1)
+  --min-duration MIN_DURATION
+                        Minimum highlight clip duration in seconds (default: 15.0)
+  --max-duration MAX_DURATION
+                        Maximum highlight clip duration in seconds (default: 60.0)
+  --layout {auto,blur_background,crop_center,split_screen,active_speaker}
+                        Visual layout profile (auto picks per clip from face tracking)
+  --subtitle-preset {hormozi,beast_bounce,neon_cyber,karaoke_gold,bold_social,karaoke,clean_editorial,classic}
+                        Subtitle animation and aesthetic styling preset
+  --threshold THRESHOLD
+                        Score threshold for auto-approval
+  --gpu                 Enable NVIDIA NVENC GPU hardware acceleration
+  --vcodec {libx264,h264_nvenc,hevc_nvenc}
+                        Video encoder codec
+  --output-dir OUTPUT_DIR
+                        Directory for rendered clips
+  --enable-deadair-pruning
+                        Enable DeadAirPruner micro-cuts during rendering (removes pauses >0.5s and
+                        filler words)
+  --enable-broll        Enable BRollOverlayEngine stock video overlays during rendering
+  --broll-assets-dir BROLL_ASSETS_DIR
+                        Directory containing stock B-roll video assets (default: assets/broll)
+  --enable-cta          Enable animated lower-third Call-to-Action overlay
+  --cta-text CTA_TEXT   Call-to-Action display text
+  --cta-timing {end,intro,persistent}
+                        Call-to-Action display timing window
+  --cta-style {modern_pill,neon_banner,minimal}
+                        Call-to-Action visual style preset
+  --cta-margin-bottom CTA_MARGIN_BOTTOM
+                        Safe-zone bottom margin in px for CTA overlay placement (default: 440)
+  --enable-outro-card   Enable dedicated animated outro frame with subscribe sequence and bell
+                        chime sound
+  --outro-duration OUTRO_DURATION
+                        Duration of the dedicated outro card in seconds (default: 2.5)
+  --outro-channel-name OUTRO_CHANNEL_NAME
+                        Channel or brand name to display on the outro card
+  --enable-polish, --no-enable-polish
+                        Enable broadcast hook pacing and anti-pop audio transitions (default true)
+  --adaptive-layout, --no-adaptive-layout
+                        active_speaker/auto: show the full frame on shots without a face or
+                        person, such as screenshots and charts (default true)
+```
+
+### `yt-clip tts`
+
+```text
+usage: yt-clip tts [-h] --text TEXT [--voice VOICE] [--output OUTPUT]
+
+options:
+  -h, --help       show this help message and exit
+  --text TEXT      Text to speak
+  --voice VOICE    Voice identifier (e.g. christopher, jenny, guy, aria)
+  --output OUTPUT  Output audio file path (.mp3 or .wav)
+```
+
+### `yt-clip jobs`
+
+```text
+usage: yt-clip jobs [-h] [--status {PENDING,IN_PROGRESS,SUCCEEDED,FAILED,RETRY_PENDING}] [--db DB]
+
+options:
+  -h, --help            show this help message and exit
+  --status {PENDING,IN_PROGRESS,SUCCEEDED,FAILED,RETRY_PENDING}
+                        Filter by job status
+  --db DB               Path to SQLite jobs database
+```
+
+### `yt-clip preview`
+
+```text
+usage: yt-clip preview [-h] --video-id VIDEO_ID [--min-duration MIN_DURATION]
+                       [--max-duration MAX_DURATION]
+
+options:
+  -h, --help            show this help message and exit
+  --video-id VIDEO_ID   Video ID to inspect
+  --min-duration MIN_DURATION
+                        Minimum highlight clip duration in seconds (default: 15.0)
+  --max-duration MAX_DURATION
+                        Maximum highlight clip duration in seconds (default: 60.0)
+```
+
+### `yt-clip discovery`
+
+```text
+usage: yt-clip discovery [-h] [--channel-id CHANNEL_ID] [--channel-name CHANNEL_NAME]
+                         [--avg-views AVG_VIEWS] [--sample-video-id SAMPLE_VIDEO_ID]
+                         [--sample-title SAMPLE_TITLE] [--views VIEWS] [--duration DURATION]
+
+options:
+  -h, --help            show this help message and exit
+  --channel-id CHANNEL_ID
+                        Channel ID
+  --channel-name CHANNEL_NAME
+                        Channel Name
+  --avg-views AVG_VIEWS
+                        Channel average views baseline
+  --sample-video-id SAMPLE_VIDEO_ID
+                        Sample Video ID
+  --sample-title SAMPLE_TITLE
+                        Sample Video Title
+  --views VIEWS         Public view count
+  --duration DURATION   Duration in seconds
+```
+
+### `yt-clip heatmap`
+
+```text
+usage: yt-clip heatmap [-h] --video-id VIDEO_ID [--visual] [--cache-dir CACHE_DIR]
+
+options:
+  -h, --help            show this help message and exit
+  --video-id VIDEO_ID   YouTube Video ID
+  --visual              Render ASCII retention waveform in terminal
+  --cache-dir CACHE_DIR
+                        Heatmap cache directory
+```
+
+### `yt-clip trends`
+
+```text
+usage: yt-clip trends [-h] [--video-id VIDEO_ID] [--chart {popular}] [--region REGION]
+                      [--category CATEGORY] [--limit LIMIT]
+
+options:
+  -h, --help           show this help message and exit
+  --video-id VIDEO_ID  Video ID to evaluate
+  --chart {popular}    Fetch official YouTube Trending chart
+  --region REGION      ISO 3166-1 alpha-2 region code (e.g. US, GB, IN)
+  --category CATEGORY  YouTube Video Category ID (e.g. 24 for Entertainment, 20 for Gaming)
+  --limit LIMIT        Maximum number of trending videos to display
+```
+
+### `yt-clip mcp-server`
+
+```text
+usage: yt-clip mcp-server [-h] [--db DB] [--assets-dir ASSETS_DIR]
+                          [--transcripts-dir TRANSCRIPTS_DIR] [--output-dir OUTPUT_DIR]
+                          [--log-level {DEBUG,INFO,WARNING,ERROR}]
+
+Launch Model Context Protocol (MCP) JSON-RPC 2.0 stdio server
+
+options:
+  -h, --help            show this help message and exit
+  --db DB               Path to SQLite jobs database
+  --assets-dir ASSETS_DIR
+                        Source assets directory
+  --transcripts-dir TRANSCRIPTS_DIR
+                        Transcripts directory
+  --output-dir OUTPUT_DIR
+                        Rendered output directory
+  --log-level {DEBUG,INFO,WARNING,ERROR}
+                        Stderr logging level
+```
+
+### `yt-clip mcp`
+
+```text
+usage: yt-clip mcp [-h] {serve} ...
+
+positional arguments:
+  {serve}
+    serve     Start stdio MCP server
+
+options:
+  -h, --help  show this help message and exit
+```
+
+#### `yt-clip mcp serve`
+
+```text
+usage: yt-clip mcp serve [-h] [--db DB] [--assets-dir ASSETS_DIR]
+                         [--transcripts-dir TRANSCRIPTS_DIR] [--output-dir OUTPUT_DIR]
+                         [--log-level {DEBUG,INFO,WARNING,ERROR}]
+
+options:
+  -h, --help            show this help message and exit
+  --db DB               Path to SQLite jobs database
+  --assets-dir ASSETS_DIR
+                        Source assets directory
+  --transcripts-dir TRANSCRIPTS_DIR
+                        Transcripts directory
+  --output-dir OUTPUT_DIR
+                        Rendered output directory
+  --log-level {DEBUG,INFO,WARNING,ERROR}
+                        Stderr logging level
+```
+
+### `yt-clip podcast`
+
+```text
+usage: yt-clip podcast [-h] --source SOURCE --out OUT [--start START] [--duration DURATION]
+                       [--mode {hybrid,stacked_always}] [--host-side {left,right}] [--preview]
+                       [--no-subtitles] [--divider-thickness DIVIDER_THICKNESS]
+                       [--divider-color DIVIDER_COLOR] [--enable-cta] [--cta-text CTA_TEXT]
+                       [--cta-timing {end,intro,persistent}]
+                       [--cta-style {modern_pill,neon_banner,minimal}]
+
+Render broadcast-grade vertical Shorts from podcast footage
+
+options:
+  -h, --help            show this help message and exit
+  --source SOURCE, -s SOURCE
+                        Path to input podcast video
+  --out OUT, -o OUT     Path to save output vertical MP4
+  --start START         Start offset in seconds (default: 0.0)
+  --duration DURATION, -d DURATION
+                        Duration in seconds (default: 30.0)
+  --mode {hybrid,stacked_always}, -m {hybrid,stacked_always}
+                        Layout mode: hybrid or stacked_always
+  --host-side {left,right}
+                        Host seat position in wide shot (left or right)
+  --preview             Fast preview mode (540x960 ultrafast)
+  --no-subtitles        Disable subtitle burning
+  --divider-thickness DIVIDER_THICKNESS
+                        Divider bar thickness in pixels (default: 4)
+  --divider-color DIVIDER_COLOR
+                        Divider bar color in hex (default: 0x202020)
+  --enable-cta          Enable animated Call-to-Action overlay
+  --cta-text CTA_TEXT   Custom Call-to-Action text
+  --cta-timing {end,intro,persistent}
+                        CTA appearance timing (default: end)
+  --cta-style {modern_pill,neon_banner,minimal}
+                        CTA visual style preset
+```
+
+### `yt-clip studio`
+
+```text
+usage: yt-clip studio [-h] [--host HOST] [--port PORT]
+
+Launch the interactive Web Studio Dashboard and REST API
+
+options:
+  -h, --help   show this help message and exit
+  --host HOST  Host interface to bind (default: 0.0.0.0)
+  --port PORT  Port to listen on (default: 8000)
+```
+
+### `yt-clip compute-worker`
+
+```text
+usage: yt-clip compute-worker [-h] [--host HOST] [--port PORT] [--root ROOT]
+
+options:
+  -h, --help   show this help message and exit
+  --host HOST  Interface to bind (default: 127.0.0.1)
+  --port PORT  Port to listen on (default: 8765)
+  --root ROOT  Shared folder plans may read from and write to; repeat for several
+```

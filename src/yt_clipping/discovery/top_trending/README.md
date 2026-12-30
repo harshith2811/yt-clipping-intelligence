@@ -12,8 +12,8 @@ This component automatically discovers, verifies, and exports high-retention tre
 ---
 
 ## 📁 Output Artifacts
-* **`video_links.json`**: Structured JSON catalog containing full metadata: video ID, direct URL, title, creator name, subscriber count (e.g. `21.4M`, `525M`), duration, view count, and clipping suitability rating.
-* **`video_links.txt`**: Clean, line-delimited list of YouTube URLs ready for immediate piping or batch processing.
+* **`video_links.json`** (written to `data/trending/`): Structured JSON catalog containing full metadata: video ID, direct URL, title, creator name, subscriber count (e.g. `21.4M`, `525M`), duration, view count, and clipping suitability rating.
+* **`video_links.txt`** (same folder): Clean, line-delimited list of YouTube URLs ready for immediate piping or batch processing.
 
 ---
 
@@ -22,32 +22,32 @@ This component automatically discovers, verifies, and exports high-retention tre
 ### 1. Refresh & List Trending Videos
 ```bash
 # Refresh and list top trending videos
-python -m top_trending_videos_in_youtube list
+python -m yt_clipping.discovery.top_trending list
 
 # Export top 20 trending videos
-python -m top_trending_videos_in_youtube fetch --limit 20
+python -m yt_clipping.discovery.top_trending fetch --limit 20
 ```
 
 ### 2. Stream Directly to the Clipper
 ```bash
 # Auto-select the #1 highest-ranked trending video and stream it to the clipper
-python -m top_trending_videos_in_youtube stream
+python -m yt_clipping.discovery.top_trending stream
 
 # Stream with custom parameters (e.g., 5 clips, split screen)
-python -m top_trending_videos_in_youtube stream --clips 5 --layout split_screen --preset hormozi
+python -m yt_clipping.discovery.top_trending stream --clips 5 --layout split_screen --preset hormozi
 
 # Stream a specific video URL from the list
-python -m top_trending_videos_in_youtube stream --url https://www.youtube.com/watch?v=vS6HEes8daw
+python -m yt_clipping.discovery.top_trending stream --url https://www.youtube.com/watch?v=vS6HEes8daw
 ```
 
 ### 3. List Verified 10M+ Channel Registry
 ```bash
-python -m top_trending_videos_in_youtube channels
+python -m yt_clipping.discovery.top_trending channels
 ```
 
 ### 4. In Python Code
 ```python
-from top_trending_videos_in_youtube import TopTrending10MFetcher, ClipperStreamer
+from yt_clipping.discovery.top_trending import TopTrending10MFetcher, ClipperStreamer
 
 fetcher = TopTrending10MFetcher()
 videos = fetcher.get_top_trending_10m_list(limit=10)

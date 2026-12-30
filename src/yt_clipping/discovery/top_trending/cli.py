@@ -10,7 +10,7 @@ import json
 
 from .channels import VERIFIED_10M_CHANNELS
 from .fetcher import TopTrending10MFetcher
-from .streamer import ClipperStreamer
+from .streamer import ClipperStreamer, default_links_paths
 
 if hasattr(sys.stdout, "reconfigure"):
     try:
@@ -29,7 +29,7 @@ def format_views(v: int) -> str:
 
 def main():
     parser = argparse.ArgumentParser(
-        prog="python -m top_trending_videos_in_youtube",
+        prog="python -m yt_clipping.discovery.top_trending",
         description="Top Trending Videos from 10M+ Subscriber Channels for Autonomous YouTube Clipping.",
     )
     subparsers = parser.add_subparsers(dest="command", help="Sub-commands")
@@ -88,9 +88,10 @@ def main():
             print(f"    -> Suitability: {v.clipping_suitability}")
             print()
 
-        print(f"[OK] Exported clean links to:")
-        print(f"     JSON: top_trending_videos_in_youtube/video_links.json")
-        print(f"     TXT:  top_trending_videos_in_youtube/video_links.txt")
+        json_path, txt_path = default_links_paths()
+        print("[OK] Exported clean links to:")
+        print(f"     JSON: {json_path}")
+        print(f"     TXT:  {txt_path}")
 
     elif args.command == "stream":
         target_url = args.url

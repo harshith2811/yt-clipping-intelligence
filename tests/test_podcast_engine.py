@@ -111,14 +111,17 @@ def test_get_ffmpeg_path():
     assert len(path) > 0
 
 
-@pytest.mark.skipif(not os.path.exists("data/assets/tpQZLCel_kg_slice.mp4"), reason="Test slice asset missing")
+_SLICE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "assets", "tpQZLCel_kg_slice.mp4")
+
+
+@pytest.mark.skipif(not os.path.exists(_SLICE), reason="Test slice asset missing")
 def test_podcast_short_maker_integration(tmp_path):
     config = PodcastLayoutConfig(preview=True, burn_subtitles=False)
     maker = PodcastShortMaker(config=config)
 
     out_mp4 = str(tmp_path / "podcast_integration.mp4")
     res = maker.create_short(
-        video_path="data/assets/tpQZLCel_kg_slice.mp4",
+        video_path=_SLICE,
         start_sec=0.0,
         duration_sec=3.0,
         output_path=out_mp4,

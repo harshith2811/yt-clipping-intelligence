@@ -27,6 +27,8 @@ COPY . .
 # Environment variables for build
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
+# Build a Next server (not the static export) so /api/v1, /clips and /assets proxy to the studio.
+ENV NEXT_SERVER=true
 ENV FASTAPI_BACKEND_URL=http://studio:8000
 
 # Build Next.js production bundle
@@ -38,7 +40,8 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
-ENV PORT=3050
+ENV NEXT_SERVER=true
+ENV PORT=3600
 ENV HOSTNAME="0.0.0.0"
 ENV FASTAPI_BACKEND_URL=http://studio:8000
 
@@ -55,6 +58,6 @@ COPY --from=builder /app/next.config.mjs ./next.config.mjs
 
 USER nextjs
 
-EXPOSE 3050
+EXPOSE 3600
 
-CMD ["npx", "next", "start", "-p", "3050", "-H", "0.0.0.0"]
+CMD ["npx", "next", "start", "-p", "3600", "-H", "0.0.0.0"]

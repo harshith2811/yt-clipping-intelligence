@@ -67,6 +67,15 @@ class FluxGenerationResult:
         return d
 
 
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
+
+
+def _assets_dir() -> str:
+    """The configured assets folder, resolved like the studio server (web/state.py) does."""
+    data_dir = os.getenv("DATA_DIR") or os.path.join(_REPO_ROOT, "data")
+    return os.getenv("ASSETS_DIR") or os.path.join(data_dir, "assets")
+
+
 class FluxImageGenerator:
     """
     Client for Cloudflare Workers AI FLUX.1 Schnell image generation.
@@ -96,7 +105,7 @@ class FluxImageGenerator:
             or os.environ.get("CF_API_TOKEN")
             or ""
         )
-        self.output_dir = output_dir or os.path.join(cfg.assets_dir, "flux")
+        self.output_dir = output_dir or os.path.join(_assets_dir(), "flux")
         os.makedirs(self.output_dir, exist_ok=True)
 
     @property

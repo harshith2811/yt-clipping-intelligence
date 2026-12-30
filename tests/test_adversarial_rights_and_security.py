@@ -653,7 +653,7 @@ def test_renderer_attribution_overlay_and_disk_space_guard(tmp_path, monkeypatch
 
 
 def test_trending_fetcher_filter_mode_compliance_buckets(monkeypatch):
-    from top_trending_videos_in_youtube.fetcher import TopTrending10MFetcher, QualityTrendingVideo
+    from yt_clipping.discovery.top_trending.fetcher import TopTrending10MFetcher, QualityTrendingVideo
 
     fetcher = TopTrending10MFetcher(api_key="fake-yt-key")
     v_cc = QualityTrendingVideo(

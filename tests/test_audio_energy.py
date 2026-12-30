@@ -82,7 +82,7 @@ def test_audio_energy_synthetic_pcm_envelope():
 
 def test_audio_energy_ffmpeg_real_media_pipeline():
     """Verifies sub-second FFmpeg 16kHz PCM extraction from a real media asset."""
-    real_sample = "data/assets/real_test_sample.mp4"
+    real_sample = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "assets", "real_test_sample.mp4")
     if not os.path.exists(real_sample):
         pytest.skip(f"Test media file {real_sample} not found on local disk.")
 
@@ -468,7 +468,7 @@ def test_cadence_single_long_segment_calibration():
 
 def test_media_path_constructor_and_scorecard_auto_init():
     """Verifies that ExplainableScorecardScorer and ArcDetector accept media_path and auto-initialize analyzers."""
-    real_sample = "data/assets/real_test_sample.mp4"
+    real_sample = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "assets", "real_test_sample.mp4")
     if not os.path.exists(real_sample):
         pytest.skip(f"Test media {real_sample} not found.")
 

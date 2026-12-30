@@ -61,26 +61,30 @@ If a delivery attempt to OmniPost times out or fails with HTTP `502`/`503`/`504`
 
 ## 5. Backup & Restore Procedures
 
-### Critical Stateful Artifacts
-1. **Python Engine SQLite Database (`data/clipper_jobs.db` + `-wal` / `-shm`)**:
-   Contains `jobs`, `rights_ledger`, `rights_audit_log`, `creator_registry`, `monitored_channels`, `asset_manifests`, `audio_risk_assessments`, `gemini_usage_log`, `commentary_drafts`, `revocation_impacts`, `high_risk_sources`, and `publishing_receipts`.
-2. **Rendered Clips & Manifests (`data/rendered_clips/`)**:
-   Rendered MP4 outputs and `.manifest.json` SHA-256 provenance files.
-3. **OmniPost State & Media Uploads (`omnipost/web/data/`, `omnipost/web/uploads/media/`)**:
-   Local SQLite/JSON calendar persistence and verified ingested media assets.
+### What to back up
+All paths are under `DATA_DIR` (default `data/`).
 
-### Online Consistent Backup (Zero Downtime)
-Use SQLite's online backup API rather than raw file copy while writers are active:
+1. **`jobs.db`** (plus `-wal` / `-shm` while running): the main SQLite database. Jobs, render jobs, batch sessions, tenants and quotas, the rights ledger and audit log, creator and channel registries, asset manifests, publishing receipts, the webhook dead-letter queue and Gemini usage.
+2. **`projects/`**: one folder per source video, with each clip's MP4, poster and JSON sidecar. The studio library is built from these sidecars.
+3. **`rendered_clips/`**: rendered outputs and their sidecars.
+4. **`studio_settings.json`**: the studio's saved render defaults.
+5. Smaller SQLite files: `trends_cache.db` (can be rebuilt), `dashboard.db` (batch queue), `rights_ledger.db`.
+
+Source downloads (`assets/`), `transcripts/`, `heatmaps/`, `cache/` and `temp/` can be re-created and need no backup.
+
+### Online backup (no downtime)
+Use SQLite's online backup API rather than a file copy while the server is writing:
 ```powershell
-python -c "import sqlite3; src=sqlite3.connect('data/clipper_jobs.db'); dst=sqlite3.connect('backups/clipper_jobs.backup.db'); src.backup(dst); dst.close(); src.close()"
+New-Item -ItemType Directory -Force backups | Out-Null
+python -c "import sqlite3; src=sqlite3.connect('data/jobs.db'); dst=sqlite3.connect('backups/jobs.backup.db'); src.backup(dst); dst.close(); src.close()"
 ```
-Archive `backups/clipper_jobs.backup.db`, `data/rendered_clips/`, `omnipost/web/data/`, and `omnipost/web/uploads/media/` to encrypted off-host storage daily and prior to schema or service upgrades.
+Then archive `backups/jobs.backup.db`, `data/projects/`, `data/rendered_clips/` and `data/studio_settings.json` off the machine, daily and before upgrades.
 
-### Restore Verification Drill
-1. Stop Studio API and OmniPost worker processes cleanly so WAL checkpoints flush.
-2. Restore `clipper_jobs.db` (removing stale `-wal`/`-shm` files if restoring a clean `sqlite3.backup()` snapshot), OmniPost `data/`, and media directories.
-3. Verify SQLite integrity & immutable trigger presence:
+### Restore drill
+1. Stop the studio server and any worker so WAL checkpoints flush.
+2. Restore `jobs.db` (delete stale `-wal` / `-shm` files when restoring a `sqlite3.backup()` snapshot) and the media folders.
+3. Check integrity:
    ```powershell
-   python -c "import sqlite3; c=sqlite3.connect('data/clipper_jobs.db'); print(c.execute('PRAGMA integrity_check').fetchone()); print([r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='trigger'\")])"
+   python -c "import sqlite3; c=sqlite3.connect('data/jobs.db'); print(c.execute('PRAGMA integrity_check').fetchone())"
    ```
-4. Verify `GET /api/v1/ops/health` and `GET /api/v2/health/ops` return HTTP `200` with expected counts before re-enabling publishing ticks.
+4. Start the server and check that `GET /api/v1/health` and `GET /api/v1/ops/health` (needs the studio key) return `200` with the expected job counts, and that `GET /api/v1/clips` lists your clips. On OmniPost, check `GET /api/v2/health/ops` before re-enabling publishing.

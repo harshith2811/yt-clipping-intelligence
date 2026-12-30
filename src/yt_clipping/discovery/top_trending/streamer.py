@@ -17,6 +17,14 @@ load_dotenv()
 from .fetcher import TopTrending10MFetcher, QualityTrendingVideo
 
 
+def default_links_paths() -> tuple:
+    """Where ``export_fresh_links`` writes by default: ``<DATA_DIR>/trending/video_links.{json,txt}``."""
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../.."))
+    data_dir = os.getenv("DATA_DIR") or os.path.join(repo_root, "data")
+    folder = os.path.join(data_dir, "trending")
+    return os.path.join(folder, "video_links.json"), os.path.join(folder, "video_links.txt")
+
+
 class ClipperStreamer:
     """
     Streams curated videos from channels > 10M subscribers directly into the YouTube Clipper.
@@ -236,13 +244,18 @@ class ClipperStreamer:
 
     def export_fresh_links(
         self,
-        json_path: str = "top_trending_videos_in_youtube/video_links.json",
-        txt_path: str = "top_trending_videos_in_youtube/video_links.txt",
+        json_path: Optional[str] = None,
+        txt_path: Optional[str] = None,
         limit: int = 20,
     ) -> List[QualityTrendingVideo]:
         """
         Refreshes trending videos from 10M+ channels and saves them into clean JSON and TXT link files.
+
+        By default the files go to ``<DATA_DIR>/trending/`` (see ``default_links_paths``).
         """
+        default_json, default_txt = default_links_paths()
+        json_path = json_path or default_json
+        txt_path = txt_path or default_txt
         videos = self.fetcher.get_top_trending_10m_list(limit=limit)
 
         # Write JSON

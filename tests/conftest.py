@@ -27,6 +27,20 @@ os.environ.setdefault("MIN_DISK_FREE_GB", "1.0")
 
 
 @pytest.fixture(autouse=True)
+def run_each_test_in_its_own_folder(tmp_path, monkeypatch):
+    """Many library defaults are relative to the working directory
+    ("data/jobs.db", "data/handoffs/receipts.json", "data/rights_ledger.json",
+    "data/trends_cache.db"). Run every test from its own empty folder so those
+    land in a temp tree instead of the operator's real data/. Locate repo files
+    from __file__, never from the working directory.
+
+    This is a per-test fixture on purpose: changing directory at import time
+    would also move the base for pytest's --ignore options.
+    """
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture(autouse=True)
 def enforce_rights_by_default(monkeypatch):
     """Keep local dotenv settings from disabling rights regression checks.
 

@@ -59,7 +59,7 @@ def api_batch_start(req: BatchStartRequest, bg_tasks: BackgroundTasks) -> Dict[s
     else:
         # Auto-fetch top 10 from 10M+ trending fetcher
         try:
-            from top_trending_videos_in_youtube import TopTrending10MFetcher
+            from ...discovery.top_trending import TopTrending10MFetcher
             fetcher = TopTrending10MFetcher()
             trending_list = fetcher.get_top_trending_10m_list(limit=10)
             videos_to_queue = [v.to_dict() for v in trending_list]

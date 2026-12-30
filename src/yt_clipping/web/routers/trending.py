@@ -52,7 +52,7 @@ _CACHE_TTL_SECONDS = 900.0  # 15 minutes
 def _get_curated_10m_fallback(limit: int = 15) -> List[Dict[str, Any]]:
     """Instantaneous zero-latency curated Top 10M video fallback."""
     try:
-        from top_trending_videos_in_youtube import TopTrending10MFetcher
+        from ...discovery.top_trending import TopTrending10MFetcher
         fb = TopTrending10MFetcher()._get_fallback_10m_videos()
         return [v.to_dict() for v in fb[:limit]]
     except Exception:
@@ -113,7 +113,7 @@ async def api_get_top10m_trending(limit: int = 15, filter_mode: Optional[str] = 
 
     # 3. Fetch live in worker thread with instant fallback if taking > 800ms
     try:
-        from top_trending_videos_in_youtube import TopTrending10MFetcher
+        from ...discovery.top_trending import TopTrending10MFetcher
         fetcher = TopTrending10MFetcher()
         videos = await asyncio.wait_for(
             asyncio.to_thread(fetcher.get_top_trending_10m_list, limit=limit, filter_mode=filter_mode),
