@@ -8,7 +8,7 @@ import os
 import json
 from unittest.mock import patch, MagicMock
 
-from top_trending_videos_in_youtube import (
+from yt_clipping.discovery.top_trending import (
     VERIFIED_10M_CHANNELS,
     MIN_SUBSCRIBER_THRESHOLD,
     ChannelInfo,
@@ -18,7 +18,7 @@ from top_trending_videos_in_youtube import (
     get_channel_by_id,
     verify_channels_batch,
 )
-from top_trending_videos_in_youtube.fetcher import parse_duration_to_seconds
+from yt_clipping.discovery.top_trending.fetcher import parse_duration_to_seconds
 
 
 def test_channel_registry_thresholds():
@@ -119,7 +119,7 @@ def test_streamer_export_links(tmp_path):
 def test_streamer_stream_to_studio_offline_fallback():
     """Verifies in-process fallback when web studio server is offline or unreachable."""
     streamer = ClipperStreamer(studio_url="http://127.0.0.1:59999")  # Unused port
-    with patch("top_trending_videos_in_youtube.streamer.ClipperStreamer.stream_in_process") as mock_in_proc:
+    with patch("yt_clipping.discovery.top_trending.streamer.ClipperStreamer.stream_in_process") as mock_in_proc:
         mock_in_proc.return_value = {"success": True, "mode": "in_process"}
         res = streamer.stream_to_studio(video_url_or_id="https://www.youtube.com/watch?v=0e3GPea1Tyg")
         assert res["success"] is True
@@ -129,7 +129,7 @@ def test_streamer_stream_to_studio_offline_fallback():
 def test_streamer_stream_and_publish():
     """Verifies stream_and_publish workflow dispatch."""
     streamer = ClipperStreamer(studio_url="http://127.0.0.1:59999")
-    with patch("top_trending_videos_in_youtube.streamer.ClipperStreamer.stream_in_process") as mock_in_proc:
+    with patch("yt_clipping.discovery.top_trending.streamer.ClipperStreamer.stream_in_process") as mock_in_proc:
         mock_in_proc.return_value = {"success": True, "mode": "in_process"}
         res = streamer.stream_and_publish(
             video_url_or_id="https://www.youtube.com/watch?v=0e3GPea1Tyg",
