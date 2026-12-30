@@ -7,7 +7,10 @@ const __dirname = path.dirname(__filename);
 /** @type {import('next').NextConfig} */
 const FASTAPI_URL = process.env.FASTAPI_BACKEND_URL || 'http://127.0.0.1:8000';
 const OMNIPOST_URL = process.env.OMNIPOST_BACKEND_URL || 'http://127.0.0.1:3000';
-const isProd = process.env.NODE_ENV === 'production' || process.env.NEXT_EXPORT === 'true';
+// `next build` exports a static site (for the Render static site) unless NEXT_SERVER=true,
+// which builds a normal Next server that proxies the API (used by frontend/Dockerfile).
+const isServer = process.env.NEXT_SERVER === 'true';
+const isProd = !isServer && (process.env.NODE_ENV === 'production' || process.env.NEXT_EXPORT === 'true');
 
 const nextConfig = {
   // Support static export for Render while retaining local dev proxy rewrites
