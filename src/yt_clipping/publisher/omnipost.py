@@ -30,6 +30,23 @@ from ..auth.google_oauth import DedicatedYouTubeAuth
 
 logger = logging.getLogger("yt_clipping.publisher.omnipost")
 
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
+
+
+def _rendered_clips_dir() -> str:
+    """The configured rendered-clips folder, resolved like the studio server does.
+
+    Read at call time so a retry finds media where the server wrote it, wherever
+    the process was started from.
+    """
+    data_dir = os.getenv("DATA_DIR") or os.path.join(_REPO_ROOT, "data")
+    return (
+        os.getenv("OUTPUT_DIR")
+        or os.getenv("RENDERED_CLIPS_DIR")
+        or os.getenv("CLIPS_DIR")
+        or os.path.join(data_dir, "rendered_clips")
+    )
+
 
 class OmniPostPublisher(HandoffPublisher):
     """
@@ -620,11 +637,12 @@ class OmniPostPublisher(HandoffPublisher):
 
         if not file_path or not os.path.exists(file_path):
             import glob
-            matches = glob.glob(os.path.join("data", "rendered_clips", f"*{receipt.clip_id}*.mp4"))
+            clips_dir = _rendered_clips_dir()
+            matches = glob.glob(os.path.join(glob.escape(clips_dir), f"*{glob.escape(receipt.clip_id)}*.mp4"))
             if matches and os.path.exists(matches[0]):
                 file_path = matches[0]
             else:
-                candidate_file = os.path.join("data", "rendered_clips", f"{receipt.clip_id}.mp4")
+                candidate_file = os.path.join(clips_dir, f"{receipt.clip_id}.mp4")
                 if os.path.exists(candidate_file):
                     file_path = candidate_file
                 else:

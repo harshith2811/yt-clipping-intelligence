@@ -196,8 +196,11 @@ def test_retry_locates_media_via_glob(test_setup, tmp_path):
     pub, clip, candidate, rights, qa = test_setup
     from yt_clipping.contracts.models import HandoffReceipt
 
-    # Place clip into rendered_clips with standard prefix
-    clips_dir = os.path.join("data", "rendered_clips")
+    # Place clip into the configured rendered-clips folder (a temp dir under
+    # tests/conftest.py), never the operator's real data/ folder.
+    from yt_clipping.publisher.omnipost import _rendered_clips_dir
+    clips_dir = _rendered_clips_dir()
+    assert not os.path.abspath(clips_dir).startswith(os.path.abspath("data"))
     os.makedirs(clips_dir, exist_ok=True)
     moved_clip = os.path.join(clips_dir, "clip_test_glob_find_123.mp4")
     with open(moved_clip, "wb") as f:
