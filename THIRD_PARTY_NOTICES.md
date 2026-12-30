@@ -118,7 +118,7 @@ copies or substantial portions of the Software.
 ---
 
 ### 9. SupoClip
-- **Project URL:** Internal upstream reference (`supoclip_repo`)
+- **Project URL:** https://github.com/FujiwaraChoki/supoclip
 - **Copyright:** (c) SupoClip Contributors
 - **License:** GNU Affero General Public License v3.0 (AGPL-3.0)
 - **Adopted Patterns:** YuNet OpenCV DNN face detection, smart 9:16 reframe crop window trajectory calculations, dynamic karaoke ASS subtitle generation with 6% safe margins, interview split-screen filtergraphs, and Meta/YouTube social uploader chunking patterns.
