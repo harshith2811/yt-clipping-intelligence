@@ -82,7 +82,11 @@ def test_cli_reference_is_up_to_date():
         sys.path.pop(0)
     expected = gen_cli_reference.render()
     actual = open(os.path.join(REPO, "docs", "CLI_REFERENCE.md"), encoding="utf-8").read()
-    assert actual.replace("\r\n", "\n") == expected, (
+    # Python versions wrap argparse help differently, so compare the words, not the layout.
+    def words(text: str) -> list[str]:
+        return text.split()
+
+    assert words(actual) == words(expected), (
         "docs/CLI_REFERENCE.md is stale: run `python scripts/gen_cli_reference.py`"
     )
 

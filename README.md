@@ -44,9 +44,12 @@ cd frontend; pnpm install; pnpm dev                    # studio UI on http://loc
 Or clip straight from the command line:
 
 ```powershell
+yt-clip rights register --video-id <YOUTUBE_ID> --basis OWNED --owner "<you>"   # once per video
 yt-clip clip --video-id <YOUTUBE_ID> --max-clips 3 --layout auto
 yt-clip preview --help                                 # score candidates without rendering
 ```
+
+The rights ledger blocks any video it has no verified record for, so register a video (owned, licensed, Creative Commons or with permission) before clipping it.
 
 Clips land in `data/projects/<title>_<video_id>/clips/` with a poster and a JSON sidecar. Every command is listed in [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md). Docker setups are in `docker-compose.yml` (studio, UI, daemon, worker, MCP server) and `docker-compose.gpu.yml`.
 
@@ -84,6 +87,7 @@ Each run is planned as an immutable `JobPlan` and executed stage by stage, local
 ## Testing
 
 ```powershell
+pip install -r cloud_api/requirements.txt pytest-asyncio fonttools   # once, as in CI
 python -m pytest -o addopts= tests packages      # everything CI runs; cloud tests need Docker
 python -m pytest                                 # quick run: skips the cloud and gate suites
 cd frontend; pnpm exec tsc --noEmit; pnpm lint

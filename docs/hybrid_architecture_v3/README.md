@@ -39,7 +39,7 @@ Architecture V3.1 takes the baseline hybrid architecture and engineers away the 
 | **10** | [10_ZERO_STATE_ONBOARDING_AND_PAIRING.md](10_ZERO_STATE_ONBOARDING_AND_PAIRING.md) | Zero-state laptop setup, 1-line PowerShell web bootstrapper (`install.ps1`), automated GPU/VRAM doctor, model provisioning, and cryptographic pairing. |
 | **11** | [11_COMPREHENSIVE_EDGE_CASE_MATRIX.md](11_COMPREHENSIVE_EDGE_CASE_MATRIX.md) | 38 mission-critical edge cases across 8 operational domains (live streams, TDR driver crash, CDN token expiration, duplicate posts, disk full, etc.). |
 | **12** | [12_ZERO_LEAK_SECURITY_AND_TIGHT_CONTRACT_INVARIANTS.md](12_ZERO_LEAK_SECURITY_AND_TIGHT_CONTRACT_INVARIANTS.md) | **10 Non-Negotiable Contract Invariants**, strict SSRF kernel firewall, constant-time checks, automated log redaction, and database RLS. |
-| **13** | [13_OPEN_SOURCE_ECOSYSTEM_AND_REUSABLE_ASSETS.md](13_OPEN_SOURCE_ECOSYSTEM_AND_REUSABLE_ASSETS.md) | **Hybrid Architecture Open-Source Ecosystem**: Analysis of Prefect (hybrid data boundary), Tdarr (distributed GPU/FFmpeg nodes), GitHub Actions Runner (outbound long-poll pairing), ComfyDeploy (mobile-to-GPU dispatch), Livepeer (consumer GPU transcoding), and SupoClip (AGPL-3.0, studied only). |
+| **13** | [13_OPEN_SOURCE_ECOSYSTEM_AND_REUSABLE_ASSETS.md](13_OPEN_SOURCE_ECOSYSTEM_AND_REUSABLE_ASSETS.md) | **Hybrid Architecture Open-Source Ecosystem**: Analysis of Prefect (hybrid data boundary), Tdarr (distributed GPU/FFmpeg nodes), GitHub Actions Runner (outbound long-poll pairing), ComfyDeploy (mobile-to-GPU dispatch), Livepeer (consumer GPU transcoding), and SupoClip (AGPL-3.0). |
 
 ---
 

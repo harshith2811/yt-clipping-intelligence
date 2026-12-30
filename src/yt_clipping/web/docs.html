@@ -411,7 +411,7 @@
 
       <div class="sidebar-section">
         <div class="sidebar-heading">Start Here</div>
-        <a href="#README.md" class="doc-nav-item" onclick="loadDoc('README.md')">Project Overview (README)</a>
+        <a href="#README.md" class="doc-nav-item" onclick="loadDoc('README.md')">Documentation Index</a>
         <a href="#ARCHITECTURE.md" class="doc-nav-item active" onclick="loadDoc('ARCHITECTURE.md')">System Architecture</a>
       </div>
 
@@ -472,6 +472,8 @@
       });
     }
 
+    const REPO_URL = 'https://github.com/harshith2811/yt-clipping-intelligence';
+
     async function loadDoc(filename) {
       currentDoc = filename;
       document.getElementById('breadcrumbCurrent').textContent = filename;
@@ -496,6 +498,30 @@
         const data = await res.json();
         article.innerHTML = data.html || '<p>No content available.</p>';
         document.title = (data.title || filename) + ' • Documentation Hub';
+
+        // Docs link to each other with repo-relative paths. Open docs this hub serves
+        // (files directly in docs/) in place; send everything else to GitHub.
+        article.querySelectorAll('a[href]').forEach(link => {
+          const href = link.getAttribute('href');
+          if (/^([a-z][a-z0-9+.-]*:|#|\/)/i.test(href)) return;
+          const [path, hash] = href.split('#');
+          const out = [];
+          ('docs/' + path).split('/').forEach(seg => {
+            if (seg === '..') out.pop(); else if (seg && seg !== '.') out.push(seg);
+          });
+          const resolved = out.join('/');
+          const servedHere = /^docs\/[^/]+\.md$/i.test(resolved);
+          if (servedHere) {
+            const name = resolved.slice(5);
+            link.setAttribute('href', '#' + name);
+            link.addEventListener('click', (e) => { e.preventDefault(); loadDoc(name); });
+          } else {
+            const kind = /\.[a-z0-9]+$/i.test(resolved) ? 'blob' : 'tree';
+            link.setAttribute('href', REPO_URL + '/' + kind + '/main/' + resolved + (hash ? '#' + hash : ''));
+            link.setAttribute('target', '_blank');
+            link.setAttribute('rel', 'noopener');
+          }
+        });
 
         // Enhance code blocks with copy buttons
         article.querySelectorAll('pre').forEach(pre => {

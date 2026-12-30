@@ -172,7 +172,7 @@ These repositories were cloned for reference while designing V3.1. They are not 
 
 ```
 <anywhere outside the repo>/
-├── supoclip/                        (FujiwaraChoki/supoclip — AGPL-3.0; read for ideas only, never copy code into this MIT repo)
+├── supoclip/                        (FujiwaraChoki/supoclip — AGPL-3.0; see THIRD_PARTY_NOTICES.md)
 │   ├── backend/src/media/           (YuNet face detection, 9:16 reframing, libass captions, layouts)
 │   ├── backend/src/workflows/       (Discrete Unit ID prompt architecture)
 │   └── backend/src/social/          (Direct YouTube, TikTok, Instagram uploaders)
@@ -200,6 +200,6 @@ We are not building a speculative or untested architecture. Architecture V3.1 is
 - **Prefect's** hybrid privacy model,
 - **GitHub Actions Runner's** outbound pairing and long-polling runner loop,
 - **Tdarr's** local hardware-accelerated video transcoding nodes, and
-- **SupoClip's** computer vision and captioning approach (studied, not copied: it is AGPL-3.0).
+- **SupoClip's** computer vision and captioning approach (AGPL-3.0; see THIRD_PARTY_NOTICES.md).
 
 Every single component has proven precedent in multi-thousand-star open-source repositories. We are ready to execute Phase 1 with absolute confidence.

@@ -33,6 +33,7 @@ Notes for anyone changing this code, human or coding agent. Read this before you
 python -m venv .venv; .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 pip install -e packages/ytc_protocol -e packages/ytc_edge -e packages/ytc_backends -e .
+pip install -r cloud_api/requirements.txt pytest-asyncio fonttools   # needed by the full test suite, as in CI
 python -m yt_clipping.scripts.prebake_models     # YuNet, YOLOv8, Whisper into models/ (large download)
 copy .env.example .env                            # YOUTUBE_API_KEY, GEMINI_API_KEY
 yt-clip doctor
@@ -52,7 +53,7 @@ yt-clip clip --video-id <ID> --max-clips 3 --layout auto
 - On Windows, don't use uvicorn `--reload`: after a file change the reloader often never comes back and a stale process keeps serving. Restart the server by hand.
 - A render plus a browser can use most of 16 GB RAM, and the studio stalls until the render ends. Time stages on their own before believing a speed regression.
 - Without `ENVIRONMENT=production` the studio accepts local requests without a key. In production, every request needs `WEB_STUDIO_API_KEY`, sent as `X-API-Key` or `Authorization: Bearer`.
-- `pnpm build` makes a static export (`frontend/out`, used by the Render static site). `NEXT_SERVER=true pnpm build && pnpm start` builds a Next server that keeps the API proxy (used by `frontend/Dockerfile`).
+- `pnpm build` makes a static export (`frontend/out`, used by the Render static site). With `NEXT_SERVER=true` set for **both** the build and `next start`, you get a Next server that keeps the API proxy, as `frontend/Dockerfile` does. In PowerShell: `$env:NEXT_SERVER='true'; pnpm build; pnpm start; Remove-Item Env:NEXT_SERVER`.
 
 ## Test
 
