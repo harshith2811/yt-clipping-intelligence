@@ -224,7 +224,7 @@ def test_autoprobe_cli_syntax(tmp_path):
     cmd = [
         sys.executable,
         "-m",
-        "src.yt_clipping.cli.master_cli",
+        "yt_clipping",
         "autoprobe",
         "--channel",
         "@HubermanLab",
@@ -234,8 +234,14 @@ def test_autoprobe_cli_syntax(tmp_path):
         db_file,
         "--dry-run",
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
-    assert res.returncode == 0
+    # Run from tmp_path so the CLI's relative defaults (data/rights_ledger.json, ...)
+    # never touch the real data folder.
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"), env.get("PYTHONPATH", "")]
+    )
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=90, cwd=str(tmp_path), env=env)
+    assert res.returncode == 0, res.stderr[-2000:]
     assert "Autoprobing YouTube creator channel" in res.stdout
     assert "Affiliate Rights Manifest Verified" in res.stdout
 

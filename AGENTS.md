@@ -62,7 +62,7 @@ python -m pytest                               # faster: pytest.ini skips the cl
 cd frontend; pnpm exec tsc --noEmit; pnpm lint; pnpm build
 ```
 
-- `tests/conftest.py` points `DATA_DIR` and the other data paths at a temp folder. Never write to the real `data/` from a test, and never build paths from the process's starting folder in server code: use the configured directories (`web/state.py`, `config.py`).
+- `tests/conftest.py` points `DATA_DIR` and the other data paths at a temp folder, and runs every test from its own empty working folder, so library defaults such as `data/jobs.db` land in temp too. Find repo files from `__file__`, never from the working folder. Never write to the real `data/` from a test, and in server code never build paths from the process's starting folder: use the configured directories (`web/state.py`, `config.py`).
 - If `YOUTUBE_API_KEY` is set in your environment, some tests that look offline call the live API.
 - `tests/test_docs_and_layout.py` checks that relative imports resolve (including lazy ones inside functions), that doc links work, and that `docs/CLI_REFERENCE.md` matches the parser.
 - For a real render, `yt-clip clip` on a short public video is the quickest end-to-end check. Use `ffprobe` on the output, or `src/yt_clipping/qa/verifier.py`.
