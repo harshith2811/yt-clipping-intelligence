@@ -56,6 +56,37 @@ class RenderingError(RuntimeError):
     pass
 
 
+# A quiet source is raised at most this much; the limiter catches the peaks the boost
+# pushes over, and a larger boost would mostly be limiter squash.
+MAX_LOUDNESS_BOOST_DB = 8.0
+_EBUR128_I = re.compile(r"I:\s*(-?\d+(?:\.\d+)?)\s*LUFS")
+
+
+def measure_integrated_loudness(source_path: str, start_seconds: float, duration_seconds: float) -> Optional[float]:
+    """Integrated loudness (LUFS) of a stretch of the source's audio, or None."""
+    if not source_path or not os.path.isfile(source_path) or duration_seconds <= 0:
+        return None
+    cmd = [
+        "ffmpeg", "-hide_banner", "-nostats", "-ss", f"{start_seconds:.3f}", "-t", f"{duration_seconds:.3f}",
+        "-i", source_path, "-vn", "-af", "ebur128", "-f", "null", os.devnull,
+    ]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    except (subprocess.SubprocessError, OSError):
+        return None
+    found = _EBUR128_I.findall(getattr(res, "stderr", "") or "")
+    if getattr(res, "returncode", 1) != 0 or not found:
+        return None
+    return float(found[-1])  # the summary comes last
+
+
+def loudness_gain_db(measured_lufs: Optional[float], target_lufs: Optional[float]) -> float:
+    """One fixed gain that moves a clip towards the target; 0 when unknown or near-silent."""
+    if measured_lufs is None or target_lufs is None or measured_lufs < -50.0:
+        return 0.0
+    return round(max(min(target_lufs - measured_lufs, MAX_LOUDNESS_BOOST_DB), -20.0), 2)
+
+
 def escape_ffmpeg_subtitle_path(path: str) -> str:
     """
     Escapes subtitle file paths for FFmpeg libass subtitles filter across Windows and POSIX.
@@ -226,6 +257,7 @@ class FFmpegRenderer(Renderer):
         crop_override: Optional[str] = None,
         attribution_text: Optional[str] = None,
         fit_intervals: Optional[List[List[float]]] = None,
+        audio_gain_db: float = 0.0,
     ) -> List[str]:
         """Assembles standard FFmpeg command line arguments with H.264 yuv420p profile and anti-pop audio fades."""
         vf = self.build_filtergraph(
@@ -247,6 +279,14 @@ class FFmpegRenderer(Renderer):
 
         # Audio filters: A/V sync lock, anti-pop fade-in / outro fade-out, and exact duration trim
         af_filters = ["aresample=async=1"]
+        if abs(audio_gain_db) >= 0.1:
+            af_filters.append(f"volume={audio_gain_db:.2f}dB")
+        # Limit sample peaks to -2 dBFS before encoding. Creator audio is often mastered
+        # at 0 dBFS and the AAC encode overshoots the limited peak by up to ~1 dB (a
+        # -1 dBFS limit still measured +0.1 dBFS after AAC), which distorts when a
+        # platform transcodes it again. level=false keeps loudness untouched;
+        # latency=true removes the lookahead delay so lip sync does not move.
+        af_filters.append("alimiter=limit=0.794:level=false:latency=true")
         if getattr(profile, "enable_pacing_polish", False) and duration_seconds > 0.05:
             a_in = min(getattr(profile, "audio_fade_in_seconds", 0.02), duration_seconds / 2.0)
             a_out = min(getattr(profile, "audio_fade_out_seconds", 0.25), duration_seconds / 2.0)
@@ -380,6 +420,14 @@ class FFmpegRenderer(Renderer):
             crop_override = framer_res.get("ffmpeg_crop_filter")
             fit_intervals = framer_res.get("fit_intervals")
 
+        # One fixed gain towards the profile's loudness target, measured on this stretch.
+        target_lufs = getattr(effective_profile, "loudness_target_lufs", None)
+        audio_gain_db = loudness_gain_db(
+            measure_integrated_loudness(source_path, candidate.start_seconds, candidate.duration_seconds)
+            if target_lufs is not None else None,
+            target_lufs,
+        )
+
         cmd = self.build_ffmpeg_command(
             source_path=source_path,
             start_seconds=candidate.start_seconds,
@@ -390,6 +438,7 @@ class FFmpegRenderer(Renderer):
             crop_override=crop_override,
             attribution_text=attribution_text,
             fit_intervals=fit_intervals,
+            audio_gain_db=audio_gain_db,
         )
 
         # Attempt to run FFmpeg CLI
@@ -419,6 +468,7 @@ class FFmpegRenderer(Renderer):
                 crop_override=crop_override,
                 attribution_text=attribution_text,
                 fit_intervals=fit_intervals,
+                audio_gain_db=audio_gain_db,
             )
             try:
                 res_cpu = subprocess.run(cpu_cmd, capture_output=True, text=True, timeout=180)

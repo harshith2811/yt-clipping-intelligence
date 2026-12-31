@@ -6,6 +6,7 @@ using deterministic linguistic pattern matching. Zero external dependencies.
 Runs in < 5ms for a 10-minute transcript.
 """
 
+import re
 from typing import List, Optional, Tuple
 from dataclasses import dataclass, field
 from ..contracts.models import Transcript, TranscriptSegment, WordTimestamp
@@ -29,6 +30,16 @@ SPONSOR_PHRASES = frozenset({
     "brilliant.org", "curiositystream", "surfshark", "dashlane", "lastpass",
     "raid shadow legends", "buy now", "promo code", "free trial", "sign up today",
     "check out the link", "thanks to our", "thank you to our",
+    # Creator-style reads name no brand from the list above: they ask the viewer to
+    # fetch an app or game, or thank whoever paid for the video. Keep these to phrases
+    # that are calls to action: "app store", "google play", "on android" and "in the
+    # description" are ordinary talk in tech reviews and were left out on purpose.
+    "fund this video", "funded this video", "funding this video", "sponsoring this video",
+    "sponsor of this video", "sponsor of today's video", "today's sponsor",
+    "you can download it", "go download it", "download it on", "download it for free",
+    "link below", "use my code",
+    # Subscribe plugs and giveaways break a clip the same way.
+    "hit the subscribe", "subscribe button", "smash that like",
 })
 
 HOOK_QUESTION_WORDS = frozenset({
@@ -64,6 +75,9 @@ ESCALATION_MARKERS = frozenset({
     "it gets", "that's not all", "wait", "here's where", "the crazy thing",
     "what's more", "more importantly", "not only", "way more",
     "it somehow", "somehow", "on the other hand",
+    # Time pressure in challenges and games
+    "seconds left", "seconds remain", "minute left", "minutes left", "minute remaining",
+    "minutes remaining", "time's up", "running out of time", "last chance", "hurry",
 })
 
 REVELATION_TRIGGERS = frozenset({
@@ -101,6 +115,42 @@ PAYOFF_CLIMAX_MARKERS = frozenset({
     "i'm fine with", "i'm cool with", "worth it", "not worth it",
     "makes a big difference", "pretty cool", "peace", "let me know",
 })
+
+# Outcomes: the moment a challenge, game or bet resolves. Commentary payoffs are
+# conclusions ("my take", "that's why"); entertainment payoffs are results.
+PAYOFF_OUTCOME_MARKERS = frozenset({
+    "eliminated", "you won", "you win", "you just won", "we won", "i won", "he won", "she won",
+    "they won", "the winner", "congratulations", "you lost", "you lose", "we lost", "you're out",
+    "game over", "you made it", "we made it", "survived", "you did it", "we did it", "it worked",
+    "first place", "second place", "you passed", "you failed",
+})
+
+# Stakes: an opening that says what is on the line.
+HOOK_STAKES_MARKERS = frozenset({
+    "whoever", "last one standing", "last person", "last to leave", "the winner", "survives",
+    "survive", "i recreated", "i built", "i spent", "in real life", "final game", "final round",
+    "final challenge", "million dollars", "thousand dollars",
+})
+# "$456,000", "$10k", "100 grand"
+HOOK_STAKES_MONEY = re.compile(r"\$\s?\d|\b\d+\s?(grand|k)\b")
+# A clock on screen: "30 seconds", "two minutes remain"
+HOOK_STAKES_CLOCK = re.compile(
+    r"\b(\d+|one|two|three|five|ten|thirty)\s+(seconds?|minutes?)\s*(left|remain|remaining|to go)?[.!,]?$"
+    r"|\b(\d+|one|two|three|five|ten|thirty)\s+(seconds?|minutes?)\s+(left|remain|remaining|to go)\b"
+)
+
+
+def has_outcome(lower: str) -> bool:
+    return any(m in lower for m in PAYOFF_OUTCOME_MARKERS)
+
+
+def has_stakes(lower: str) -> bool:
+    return (
+        any(m in lower for m in HOOK_STAKES_MARKERS)
+        or bool(HOOK_STAKES_MONEY.search(lower))
+        or bool(HOOK_STAKES_CLOCK.search(lower.strip()))
+    )
+
 
 WEAK_OPENERS = frozenset({
     "and", "or", "but", "so", "because", "then", "which", "he", "she",
@@ -382,6 +432,10 @@ class SentenceClassifier:
         if first_word in HOOK_IMPERATIVES:
             score += 2.0
 
+        # Stakes ("whoever survives wins $456,000")
+        if has_stakes(lower):
+            score += 2.0
+
         # Direct "you" address in first 20 chars
         if first_word == "you" or "you " in lower[:20]:
             score += 1.0
@@ -460,6 +514,10 @@ class SentenceClassifier:
         # Emotional resolution ("love it", "awesome", "peace", etc.)
         if any(e in lower for e in PAYOFF_EMOTION_RESOLUTION):
             score += 2.0
+
+        # Outcome of a challenge or game ("you're eliminated", "you just won")
+        if has_outcome(lower):
+            score += 3.0
 
         # Strong terminal punctuation
         if text.strip().endswith('!'):

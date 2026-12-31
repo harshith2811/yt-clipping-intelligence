@@ -140,3 +140,37 @@ def test_face_framer_legacy_ema_scene_cut_expression(tmp_path):
     assert "crop=" in res["ffmpeg_crop_filter"]
 
 
+
+
+# --- Two-shot vs crowd: only a real two-person frame may pick split screen ---
+
+from src.yt_clipping.rendering.face_tracker import is_two_person_frame
+
+
+def test_two_shot_counts_as_two_person_frame():
+    # Podcast: two similar faces at opposite sides of a 1920-wide frame.
+    host = (300, 300, 200, 200)
+    guest = (1400, 320, 190, 190)
+    assert is_two_person_frame([host, guest], min_spread=600 * 0.75)
+
+
+def test_crowd_lineup_is_not_a_two_person_frame():
+    # A line of contestants: eight faces of about the same size across the frame.
+    lineup = [(100 + i * 220, 400, 90, 90) for i in range(8)]
+    assert not is_two_person_frame(lineup, min_spread=600 * 0.75)
+
+
+def test_two_shot_with_small_background_faces_still_counts():
+    host = (300, 300, 220, 220)
+    guest = (1400, 320, 200, 200)
+    extras = [(900, 500, 60, 60), (1100, 520, 55, 55)]
+    assert is_two_person_frame([host, guest, *extras], min_spread=600 * 0.75)
+
+
+def test_one_main_face_and_a_far_small_face_is_not_a_two_shot():
+    # Close-up host with a tiny face in the background: stacking would show a blur.
+    assert not is_two_person_frame([(700, 200, 400, 400), (1700, 300, 70, 70)], min_spread=600 * 0.75)
+
+
+def test_two_faces_too_close_together_do_not_split():
+    assert not is_two_person_frame([(800, 300, 200, 200), (1000, 300, 200, 200)], min_spread=600 * 0.75)

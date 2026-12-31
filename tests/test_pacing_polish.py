@@ -27,7 +27,7 @@ from yt_clipping.contracts.models import (
     RightsStatus,
 )
 from yt_clipping.rendering.renderer import FFmpegRenderer
-from yt_clipping.orchestration.pipeline import ClippingPipeline
+from yt_clipping.orchestration.pipeline import ClippingPipeline, apply_pacing_polish
 from yt_clipping.detection.short_viability import ShortViabilityValidator
 
 
@@ -315,3 +315,35 @@ def test_pacing_polish_adversarial_adjacent_sentence_boundary():
     assert res5.end_seconds == 25.05
 
 
+
+
+def _polish(words, start, end):
+    seg = TranscriptSegment(segment_id=1, start=words[0][1], end=words[-1][2],
+                            text=" ".join(w for w, _, _ in words),
+                            words=[WordTimestamp(word=w, start=a, end=b) for w, a, b in words])
+    transcript = Transcript(video_id="v", language="en", duration_seconds=60.0, text=seg.text, segments=[seg])
+    cand = HighlightCandidate(candidate_id="c", video_id="v", start_seconds=start, end_seconds=end,
+                              duration_seconds=end - start, score=80.0, breakdown=ScoreBreakdown(), hook_title="t")
+    return apply_pacing_polish(cand, transcript)
+
+
+def test_pre_roll_does_not_reach_into_the_previous_sentence():
+    # Seen on a real clip: the 0.10s pre-roll before "Is" re-opened the clip on "by."
+    words = [("gone", 3.76, 4.08), ("by.", 4.08, 4.56), ("Is", 4.56, 4.72), ("anybody", 4.72, 5.04),
+             ("willing", 5.04, 5.36), ("to", 5.36, 5.52), ("go?", 5.52, 6.0)]
+    res = _polish(words, 4.6, 6.0)
+    assert res.start_seconds == 4.56
+
+
+def test_a_word_mostly_before_the_cut_is_dropped_not_pulled_in():
+    words = [("video?", 4.7, 5.0), ("Does", 5.0, 5.1), ("that", 5.1, 5.3), ("affect", 5.3, 5.5)]
+    res = _polish(words, 4.95, 5.5)  # only 0.05s of the 0.3s "video?" is inside
+    assert res.start_seconds == 5.0
+
+
+def test_a_clip_does_not_end_on_the_first_word_of_the_next_sentence():
+    # Seen on a real clip: the cut 0.1s into "And" extended the clip to finish it.
+    words = [("Time", 3.24, 3.62), ("is", 3.62, 3.81), ("up.", 3.81, 4.0), ("And", 4.0, 4.32),
+             ("just", 4.32, 4.64)]
+    res = _polish(words, 3.14, 4.1)
+    assert res.end_seconds == 4.0

@@ -145,3 +145,23 @@ def test_project_store_prefix_and_name_variations(tmp_path):
     assert res2 is not None
     assert res2.clip_id == "clip_special_clip_1"
 
+
+
+def test_clips_rendered_outside_a_project_take_their_details_from_the_render_manifest(tmp_path):
+    store = ProjectStore(base_data_dir=str(tmp_path))
+    os.makedirs(store.rendered_clips_dir, exist_ok=True)
+    with_manifest = os.path.join(store.rendered_clips_dir, "vid_0010.0_0052.9_clip.mp4")
+    bare = os.path.join(store.rendered_clips_dir, "other_clip.mp4")
+    for path in (with_manifest, bare):
+        with open(path, "wb") as f:
+            f.write(b"\0" * 2048)
+    with open(f"{with_manifest}.manifest.json", "w", encoding="utf-8") as f:
+        json.dump({"video_id": "vid", "start_seconds": 10.0, "end_seconds": 52.9, "duration_seconds": 42.9,
+                   "score": 88.5, "rendered_at": "2026-12-30T14:47:55+00:00"}, f)
+
+    clips = {os.path.basename(c.file_path): c for c in store.list_clips()}
+    rich = clips["vid_0010.0_0052.9_clip.mp4"]
+    assert (rich.video_id, rich.duration_seconds, rich.score) == ("vid", 42.9, 88.5)
+    assert rich.render_timestamp == "2026-12-30T14:47:55+00:00"
+    plain = clips["other_clip.mp4"]
+    assert (plain.video_id, plain.duration_seconds, plain.score) == ("unknown", 0.0, 75.0)

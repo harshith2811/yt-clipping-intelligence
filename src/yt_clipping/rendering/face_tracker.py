@@ -26,6 +26,28 @@ from .trajectory import (
 )
 
 
+def is_two_person_frame(boxes: Sequence[Tuple[float, float, float, float]], min_spread: float) -> bool:
+    """True when a frame holds two main people far enough apart to stack.
+
+    ``boxes`` are (x, y, w, h). Split screen suits a two-shot (a podcast or an
+    interview), not a crowd: a line of contestants also has faces at both
+    edges, and stacking two halves of it shows the same people twice. So a
+    frame counts only when exactly two people are prominent: the second
+    largest is at least half the area of the largest, and no third is.
+    """
+    if len(boxes) < 2:
+        return False
+    ranked = sorted(boxes, key=lambda b: float(b[2]) * float(b[3]), reverse=True)
+    top_area = float(ranked[0][2]) * float(ranked[0][3])
+    if top_area <= 0:
+        return False
+    prominent = [b for b in ranked if float(b[2]) * float(b[3]) >= 0.5 * top_area]
+    if len(prominent) != 2:
+        return False
+    centers = sorted(float(b[0]) + float(b[2]) / 2.0 for b in prominent)
+    return (centers[1] - centers[0]) > min_spread
+
+
 class FaceFocusedFramer:
     """
     Computes smooth, face-focused 9:16 crop coordinates from source video.
@@ -265,10 +287,8 @@ class FaceFocusedFramer:
                                 focal_x = fx
                                 face_detected_count += 1
                                 subject_detected_count += 1
-                                if len(valid_faces) >= 2:
-                                    fxs = sorted([f[0] + f[2] / 2.0 for f in valid_faces])
-                                    if (fxs[-1] - fxs[0]) > (crop_w * 0.75):
-                                        multi_subject_count += 1
+                                if is_two_person_frame([tuple(f[:4]) for f in valid_faces], crop_w * 0.75):
+                                    multi_subject_count += 1
                     except Exception:
                         pass
 
@@ -301,10 +321,11 @@ class FaceFocusedFramer:
                         subjects = self.subject_segmenter.detect_subjects(frame)
                         if subjects:
                             subject_detected_count += 1
-                            if len(subjects) >= 2:
-                                xs = sorted([s["center_x"] for s in subjects])
-                                if (xs[-1] - xs[0]) > (crop_w * 0.80):
-                                    multi_subject_count += 1
+                            subject_boxes = [
+                                (s["center_x"] - s["width"] / 2.0, 0.0, s["width"], s["height"]) for s in subjects
+                            ]
+                            if is_two_person_frame(subject_boxes, crop_w * 0.80):
+                                multi_subject_count += 1
                             best_subj = max(subjects, key=lambda s: s["width"] * s["height"])
                             focal_x = int(best_subj["center_x"])
                     except Exception:

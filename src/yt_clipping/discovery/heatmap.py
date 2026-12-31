@@ -61,8 +61,20 @@ class HeatmapAnalyzer:
         if os.path.exists(cache_path):
             try:
                 with open(cache_path, "r", encoding="utf-8") as f:
-                    cached_dict = json.load(f)
-                    return HeatmapData.from_dict(cached_dict)
+                    cached = HeatmapData.from_dict(json.load(f))
+                # Only the curve is cached input; peaks depend on the detector and the
+                # transcript (for clip windows), so derive them again. It is cheap.
+                if cached.points:
+                    cached.peaks = self.detect_peaks(
+                        cached.points,
+                        duration_seconds or cached.points[-1].end_time,
+                        transcript=transcript,
+                        min_duration=min_duration,
+                        max_duration=max_duration,
+                        target_duration=target_duration,
+                    )
+                    cached.global_peak = max(cached.peaks, key=lambda pk: pk.intensity) if cached.peaks else None
+                return cached
             except Exception:
                 pass
 
@@ -305,6 +317,17 @@ class HeatmapAnalyzer:
         if val_range < 0.03 or val_variance < 1e-4:
             return []
 
+        # YouTube scales the curve so its highest point is 1.0, and that point is
+        # usually the first seconds, when every viewer is still watching. Measured
+        # against it, the real replay peaks of a long video sit near 0.3-0.5 and
+        # fall under the thresholds. Rescale against the highest point after the
+        # opening (first ~3% of the curve), so the thresholds judge the body.
+        lead = max(1, int(round(len(raw_values) * 0.03)))
+        if len(raw_values) > lead + 2:
+            body_max = float(np.max(raw_values[lead:]))
+            if 0.0 < body_max < float(np.max(raw_values[:lead])):
+                raw_values = np.minimum(raw_values / body_max, 1.0)
+
         # Smooth using edge padding to eliminate boundary convolution artifacts
         kernel = np.array([0.2, 0.6, 0.2])
         padded = np.pad(raw_values, len(kernel) // 2, mode="edge")
@@ -312,7 +335,8 @@ class HeatmapAnalyzer:
 
         peaks: List[HeatmapPeak] = []
         n = len(smoothed)
-        global_max_val = float(np.max(smoothed))
+        # The opening is not a moment to clip; the global peak is the highest after it.
+        global_max_val = float(np.max(smoothed[lead:])) if n > lead + 2 else float(np.max(smoothed))
 
         for i in range(1, n - 1):
             # Check local maximum condition

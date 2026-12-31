@@ -289,3 +289,83 @@ def test_nvenc_graceful_cpu_fallback(tmp_path):
         assert os.path.exists(rendered.file_path)
         assert call_count[0] == 2  # Proves that initial NVENC failed and CPU fallback was called!
 
+
+
+def test_speaker_marks_and_sound_cues_are_not_burned_in(tmp_path):
+    """Caption-track transcripts carry ">>" and "[Music]"; they are not speech."""
+    sub_gen = SubtitleGenerator(style_preset="beast_bounce")
+    cand = HighlightCandidate(
+        candidate_id="c_markup", video_id="v1", start_seconds=0.0, end_seconds=6.0,
+        duration_seconds=6.0, score=75.0, breakdown=ScoreBreakdown(), hook_title="Markup",
+    )
+    words = [
+        WordTimestamp(word="[music]", start=0.2, end=0.9),
+        WordTimestamp(word=">>", start=1.0, end=1.1),
+        WordTimestamp(word=">> You're", start=1.1, end=1.5),
+        WordTimestamp(word="kidding.", start=1.5, end=2.0),
+    ]
+    segments = [
+        TranscriptSegment(segment_id=1, start=0.2, end=2.0, text=">> You're kidding.", words=words),
+        TranscriptSegment(segment_id=2, start=3.0, end=4.0, text="[Applause]",
+                          words=[WordTimestamp(word="[Applause]", start=3.0, end=4.0)]),
+    ]
+    transcript = Transcript(video_id="v1", language="en", duration_seconds=6.0,
+                            text=">> You're kidding. [Applause]", segments=segments)
+    out_ass = str(tmp_path / "markup.ass")
+    sub_gen.generate_ass(cand, transcript, out_ass)
+    dialogue = [l for l in open(out_ass, encoding="utf-8") if l.startswith("Dialogue:")]
+    text = "".join(dialogue).upper()
+    assert "YOU'RE" in text and "KIDDING." in text
+    assert ">>" not in text and "MUSIC" not in text and "APPLAUSE" not in text
+
+
+def test_loudness_gain_moves_towards_the_target_within_limits():
+    from src.yt_clipping.rendering.renderer import MAX_LOUDNESS_BOOST_DB, loudness_gain_db
+    assert loudness_gain_db(-21.2, -14.0) == 7.2
+    assert loudness_gain_db(-10.8, -14.0) == -3.2
+    assert loudness_gain_db(-30.0, -14.0) == MAX_LOUDNESS_BOOST_DB  # quiet source: boost is capped
+    assert loudness_gain_db(-70.0, -14.0) == 0.0                     # near-silence is left alone
+    assert loudness_gain_db(None, -14.0) == 0.0                      # measurement failed
+    assert loudness_gain_db(-21.2, None) == 0.0                      # normalisation switched off
+
+
+def test_audio_gain_is_applied_before_the_peak_limiter():
+    from src.yt_clipping.rendering.renderer import FFmpegRenderer
+    cmd = FFmpegRenderer().build_ffmpeg_command(
+        "in.mp4", 0.0, 10.0, RenderProfile(name="p", layout_mode="crop_center", burn_subtitles=False),
+        "out.mp4", audio_gain_db=6.5,
+    )
+    af = cmd[cmd.index("-af") + 1]
+    assert af.index("volume=6.50dB") < af.index("alimiter=limit=0.794")
+    plain = FFmpegRenderer().build_ffmpeg_command(
+        "in.mp4", 0.0, 10.0, RenderProfile(name="p", layout_mode="crop_center", burn_subtitles=False), "out.mp4",
+    )
+    assert "volume=" not in plain[plain.index("-af") + 1]
+
+
+@pytest.mark.skipif(__import__("shutil").which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_loudness_is_measured_from_the_source_audio(tmp_path):
+    import subprocess
+    from src.yt_clipping.rendering.renderer import measure_integrated_loudness
+    tone = tmp_path / "tone.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=4",
+                    "-af", "volume=-20dB", str(tone)], check=True)
+    measured = measure_integrated_loudness(str(tone), 0.5, 3.0)
+    assert measured is not None and -45.0 < measured < -38.0  # lavfi sine is -18 dBFS, then -20 dB
+    assert measure_integrated_loudness(str(tmp_path / "missing.wav"), 0.0, 3.0) is None
+
+
+def test_a_line_that_only_grazes_the_clip_end_is_not_flashed(tmp_path):
+    sub_gen = SubtitleGenerator(style_preset="beast_bounce")
+    cand = HighlightCandidate(candidate_id="c_graze", video_id="v1", start_seconds=0.0, end_seconds=3.4,
+                              duration_seconds=3.4, score=75.0, breakdown=ScoreBreakdown(), hook_title="Graze")
+    said = TranscriptSegment(segment_id=1, start=2.0, end=3.37, text="You did it?", words=[
+        WordTimestamp(word="You", start=2.0, end=2.4), WordTimestamp(word="did", start=2.4, end=3.0),
+        WordTimestamp(word="it?", start=3.0, end=3.37)])
+    next_line = TranscriptSegment(segment_id=2, start=3.395, end=4.0, text="You did the umbrella?", words=[
+        WordTimestamp(word="You", start=3.395, end=3.52), WordTimestamp(word="umbrella?", start=3.52, end=4.0)])
+    transcript = Transcript(video_id="v1", language="en", duration_seconds=4.0, text="", segments=[said, next_line])
+    out_ass = str(tmp_path / "graze.ass")
+    sub_gen.generate_ass(cand, transcript, out_ass)
+    text = "".join(l for l in open(out_ass, encoding="utf-8") if l.startswith("Dialogue:")).upper()
+    assert "IT?" in text and "UMBRELLA" not in text

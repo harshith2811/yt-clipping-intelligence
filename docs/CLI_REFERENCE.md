@@ -472,7 +472,7 @@ options:
   --dry-run, --no-dry-run
                         Simulate autopost handoff (default true)
   --layout {auto,blur_background,crop_center,split_screen,active_speaker}
-                        Visual layout profile (auto picks per clip from face tracking)
+                        Visual layout profile (default auto: picked per shot from face tracking)
   --subtitle-preset {hormozi,beast_bounce,neon_cyber,karaoke_gold,bold_social,karaoke,clean_editorial,classic}
                         Subtitle animation and aesthetic styling preset
   --threshold THRESHOLD
@@ -554,7 +554,7 @@ options:
   --max-duration MAX_DURATION
                         Maximum highlight clip duration in seconds (default: 60.0)
   --layout {auto,blur_background,crop_center,split_screen,active_speaker}
-                        Visual layout profile (auto picks per clip from face tracking)
+                        Visual layout profile (default auto: picked per shot from face tracking)
   --subtitle-preset {hormozi,beast_bounce,neon_cyber,karaoke_gold,bold_social,karaoke,clean_editorial,classic}
                         Subtitle animation and aesthetic styling preset
   --threshold THRESHOLD

@@ -38,6 +38,8 @@ def run_each_test_in_its_own_folder(tmp_path, monkeypatch):
     would also move the base for pytest's --ignore options.
     """
     monkeypatch.chdir(tmp_path)
+    # Transcription would otherwise ask YouTube for captions of any 11-character ID.
+    monkeypatch.setenv("YTC_YOUTUBE_CAPTIONS", "0")
 
 
 @pytest.fixture(autouse=True)

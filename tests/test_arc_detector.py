@@ -210,3 +210,50 @@ def test_arc_detector_high_performance():
 
     assert len(candidates) > 0
     assert elapsed_ms < 3000.0, f"ArcDetector took {elapsed_ms:.1f}ms (expected < 3000ms under load)"
+
+
+# --- Creator-style sponsor reads name no listed brand, but must still be excluded ---
+
+@pytest.mark.parametrize("line", [
+    "We'll help fund this video",
+    "You can download it on Android or Apple.",
+    "So if you haven't already, go download it.",
+    "So if you haven't already hit the subscribe button, okay?",
+    "Huge thanks to today's sponsor for making this possible.",
+])
+def test_creator_sponsor_reads_are_classified_as_sponsor(line):
+    kind, _ = SentenceClassifier()._classify_sentence(line, None, 0.5, False, False)
+    assert kind == SPONSOR
+
+
+@pytest.mark.parametrize("line", [
+    "Everyone look up at the TV, you have four minutes left.",
+    "And with that, you just won four hundred and fifty six thousand dollars.",
+    "I downloaded the footage and played it in slow motion.",
+])
+def test_ordinary_lines_are_not_sponsor(line):
+    kind, _ = SentenceClassifier()._classify_sentence(line, None, 0.5, False, False)
+    assert kind != SPONSOR
+
+
+def test_scorecard_and_classifier_share_one_sponsor_list():
+    from src.yt_clipping.scoring import scorecard
+    from src.yt_clipping.detection import sentence_classifier
+    assert scorecard.SPONSOR_KEYWORDS is sentence_classifier.SPONSOR_PHRASES
+
+
+@pytest.mark.parametrize("line", [
+    "It's available on Android and iOS, and it's in the App Store today.",
+    "Any product linked in the description has an affiliate link, and we always note that.",
+    "We put our sources in the description.",
+])
+def test_tech_review_talk_is_not_sponsor(line):
+    kind, _ = SentenceClassifier()._classify_sentence(line, None, 0.5, False, False)
+    assert kind != SPONSOR
+
+
+def test_overlapping_sponsor_phrases_count_once():
+    from src.yt_clipping.scoring.scorecard import count_sponsor_mentions
+    assert count_sponsor_mentions("it's a mobile game, you can download it on android or apple.") == 1
+    assert count_sponsor_mentions("use code beast for a discount. and hit the subscribe button") == 3
+    assert count_sponsor_mentions("nothing to sell here") == 0

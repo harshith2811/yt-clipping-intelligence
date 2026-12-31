@@ -10,6 +10,8 @@ import re
 from ..contracts.models import HighlightCandidate, Transcript, ScoreBreakdown, HeatmapData
 from ..contracts.interfaces import HighlightScorer
 from ..detection.audio_energy import AudioEnergyAnalyzer, MotionEnergyAnalyzer, AdaptiveCadenceScorer
+# One list for the sentence classifier and the scorecard, so they cannot drift apart.
+from ..detection.sentence_classifier import SPONSOR_PHRASES as SPONSOR_KEYWORDS
 
 
 HOOK_KEYWORDS = {
@@ -26,10 +28,26 @@ PAYOFF_KEYWORDS = {
     "makes a big difference", "worth it", "completely", "that's why", "that is how",
 }
 
-SPONSOR_KEYWORDS = {
-    "sponsor", "sponsored", "use code", "link in description", "discount", "percent off",
-    "patreon", "merch", "displate", "nordvpn", "expressvpn", "audible", "skillshare", "squarespace"
-}
+
+def count_sponsor_mentions(text_lower: str) -> int:
+    """Number of separate places in ``text_lower`` where a sponsor phrase occurs.
+
+    Phrases that overlap count once: "you can download it on Android" matches
+    "you can download it" and "download it on", but it is a single plug.
+    """
+    spans = []
+    for phrase in SPONSOR_KEYWORDS:
+        start = text_lower.find(phrase)
+        while start != -1:
+            spans.append((start, start + len(phrase)))
+            start = text_lower.find(phrase, start + 1)
+    spans.sort()
+    count, reach = 0, -1
+    for start, end in spans:
+        if start >= reach:
+            count += 1
+        reach = max(reach, end)
+    return count
 
 
 class ExplainableScorecardScorer(HighlightScorer):
@@ -163,7 +181,7 @@ class ExplainableScorecardScorer(HighlightScorer):
         coherence_score = max(min(coherence_score, 10.0), 0.0)
 
         # Check sponsor ad keyword contamination
-        sponsor_matches = sum(1 for kw in SPONSOR_KEYWORDS if kw in text_lower)
+        sponsor_matches = count_sponsor_mentions(text_lower)
         if sponsor_matches > 0:
             moment_score = max(0.0, moment_score - (sponsor_matches * 2.5))
             coherence_score = max(0.0, coherence_score - (sponsor_matches * 2.5))
