@@ -24,6 +24,11 @@ from .trajectory import (
     piecewise_time_expression,
     solveh_banded,
 )
+from .text_detector import (
+    has_bottom_subtitle_text,
+    has_wide_text_overlay,
+    is_burned_in_subtitled,
+)
 
 
 def is_two_person_frame(boxes: Sequence[Tuple[float, float, float, float]], min_spread: float) -> bool:
@@ -194,6 +199,8 @@ class FaceFocusedFramer:
         # Sequence containers for constrained trajectory optimizer
         sample_timestamps: List[float] = []
         raw_focal_centers: List[Optional[float]] = []
+        wide_text_flags: List[bool] = []
+        bottom_text_flags: List[bool] = []
 
         # Shot boundary tracking via histogram correlation
         prev_thumb: Optional[np.ndarray] = None
@@ -201,6 +208,8 @@ class FaceFocusedFramer:
 
         # Keyframe decimation optimization for high sample rates (> 6.0 FPS)
         last_known_focal_x: Optional[float] = None
+        last_wide_text = False
+        last_bottom_text = False
         has_previous_result = False
         decimate_step = 2 if self.sample_fps > 6.0 else 1
 
@@ -332,9 +341,18 @@ class FaceFocusedFramer:
                         pass
 
                 last_known_focal_x = focal_x
+                est_crop_x = (
+                    max(0, min(int(focal_x) - (crop_w // 2), src_w - crop_w))
+                    if focal_x is not None
+                    else center_x
+                )
+                last_wide_text = has_wide_text_overlay(frame, crop_x=est_crop_x, crop_w=crop_w)
+                last_bottom_text = has_bottom_subtitle_text(frame)
                 has_previous_result = True
 
             raw_focal_centers.append(focal_x)
+            wide_text_flags.append(last_wide_text)
+            bottom_text_flags.append(last_bottom_text)
 
             # Legacy EMA calculation
             if focal_x is not None:
@@ -419,12 +437,16 @@ class FaceFocusedFramer:
         subject_conf = min(subject_detected_count / float(max(num_samples, 1)), 1.0)
         is_multi_subj = (multi_subject_count / float(max(num_samples, 1))) >= 0.30
 
+        has_burned_subs, burned_sub_ratio = is_burned_in_subtitled(bottom_text_flags)
+        wide_text_ratio = round(sum(1 for flag in wide_text_flags if flag) / float(max(len(wide_text_flags), 1)), 2)
+
         fit_intervals = shot_fit_intervals(
             sample_timestamps,
             raw_focal_centers,
             scene_cuts,
             duration_seconds=min(float(duration_seconds), (sample_timestamps[-1] + 1.0 / effective_sample_fps)
                                  if sample_timestamps else float(duration_seconds)),
+            wide_text_flags=wide_text_flags,
         )
 
         res: Dict[str, Any] = {
@@ -435,13 +457,16 @@ class FaceFocusedFramer:
             "tracking_confidence": round(subject_conf, 2),
             "face_detected_ratio": round(face_conf, 2),
             "subject_detected_ratio": round(subject_conf, 2),
+            "wide_text_ratio": wide_text_ratio,
+            "has_burned_in_subtitles": has_burned_subs,
+            "burned_in_subtitle_ratio": burned_sub_ratio,
             "ffmpeg_crop_filter": crop_filter,
             "is_center_fallback": subject_conf < 0.20,
             "is_dynamic_pan": is_dynamic_pan,
             "is_multi_subject": is_multi_subj,
             "recommended_layout": "split_screen" if is_multi_subj else ("active_speaker" if subject_conf >= 0.35 else "blur_background"),
             # Clip-relative [start, end) spans of shots with no trackable subject
-            # (screenshots, charts, b-roll): render these as the full frame.
+            # or with wide on-screen text that a 9:16 crop would clip.
             "fit_intervals": fit_intervals,
         }
         if trajectory_dict is not None:
@@ -477,10 +502,13 @@ def shot_fit_intervals(
     duration_seconds: float,
     min_subject_ratio: float = 0.3,
     min_shot_seconds: float = 0.4,
+    wide_text_flags: Optional[Sequence[bool]] = None,
+    min_text_ratio: float = 0.25,
 ) -> List[List[float]]:
     """
     Splits the clip at scene cuts and returns the spans whose shots rarely had a
-    face or person in them, merged into [start, end) intervals.
+    face or person in them, OR carried wide on-screen text that a 9:16 crop would
+    slice through, merged into [start, end) intervals.
 
     A shot shorter than ``min_shot_seconds`` keeps the previous shot's layout so
     a one-frame flash does not flip the frame back and forth.
@@ -492,18 +520,23 @@ def shot_fit_intervals(
     bounds.append(duration)
 
     ts = list(sample_timestamps)
+    text_flags = list(wide_text_flags) if wide_text_flags is not None else None
     shots: List[Tuple[float, float, Optional[bool]]] = []
     j = 0
     for a, b in zip(bounds, bounds[1:]):
-        hits = total = 0
+        hits = text_hits = total = 0
         while j < len(ts) and ts[j] < b:
             if ts[j] >= a:
                 total += 1
                 hits += focal_centers[j] is not None
+                if text_flags is not None and j < len(text_flags) and text_flags[j]:
+                    text_hits += 1
             j += 1
         fit: Optional[bool] = None
         if total > 0 and (b - a) >= min_shot_seconds:
-            fit = (hits / total) < min_subject_ratio
+            no_subject = (hits / total) < min_subject_ratio
+            has_wide_text = text_flags is not None and (text_hits / total) >= min_text_ratio
+            fit = no_subject or has_wide_text
         shots.append((a, b, fit))
 
     # Undecided (very short or unsampled) shots follow their neighbour.

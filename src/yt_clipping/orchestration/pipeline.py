@@ -136,11 +136,51 @@ def remap_transcript_for_keep_intervals(
 _MOSTLY_OUTSIDE = 0.4
 _PRE_ROLL = 0.10
 _TAIL = 0.25
+SHORTS_MAX_DURATION = 60.0
+
+
+def enforce_max_duration(
+    candidate: HighlightCandidate,
+    max_duration: Optional[float],
+    transcript: Optional[Transcript] = None,
+) -> HighlightCandidate:
+    """Hard-caps a candidate to ``max_duration`` seconds (e.g. 60 s for Shorts).
+
+    Prefers ending cleanly on the last complete word inside the cap; falls back
+    to a hard time clamp when no word fits.
+    """
+    if max_duration is None or max_duration <= 0:
+        return candidate
+    cap = float(max_duration)
+    if (candidate.end_seconds - candidate.start_seconds) <= cap + 1e-6:
+        candidate.duration_seconds = round(candidate.end_seconds - candidate.start_seconds, 2)
+        return candidate
+
+    limit_end = candidate.start_seconds + cap
+    new_end = limit_end
+    if transcript and transcript.segments:
+        fitting_ends = [
+            w.end
+            for seg in transcript.segments
+            for w in seg.words
+            if candidate.start_seconds < w.end <= limit_end
+        ]
+        # Keep the clean word ending if it doesn't throw away more than 5 s.
+        if fitting_ends and (max(fitting_ends) - candidate.start_seconds) >= max(1.0, cap - 5.0):
+            new_end = max(fitting_ends)
+
+    candidate.end_seconds = round(min(new_end, limit_end), 2)
+    # Guard against float rounding pushing duration to 60.01s.
+    if candidate.end_seconds - candidate.start_seconds > cap:
+        candidate.end_seconds = round(candidate.end_seconds - 0.01, 2)
+    candidate.duration_seconds = round(max(0.0, candidate.end_seconds - candidate.start_seconds), 2)
+    return candidate
 
 
 def apply_pacing_polish(
     candidate: HighlightCandidate,
     transcript: Transcript,
+    max_duration: Optional[float] = None,
 ) -> HighlightCandidate:
     """
     Broadcast Hook Pacing Polish & Word Boundary Protection:
@@ -148,6 +188,7 @@ def apply_pacing_polish(
     2. Protects speech onset against mid-word truncation if cut boundary starts inside a word.
     3. Protects outro boundary against mid-word truncation.
     4. Trims excessive trailing dead air (> 0.40s) down to ~0.25s for clean fade transitions.
+    5. When ``max_duration`` is set, trims added tail/pre-roll first and hard-caps the clip.
 
     A boundary word mostly outside the clip is dropped instead of completed, and the
     pre-roll and tail never reach into the neighbouring words.
@@ -156,7 +197,7 @@ def apply_pacing_polish(
     inside = [i for i, w in enumerate(all_words)
               if w.end > candidate.start_seconds and w.start < candidate.end_seconds]
     if not inside:
-        return candidate
+        return enforce_max_duration(candidate, max_duration, transcript)
 
     def share_inside(w: WordTimestamp) -> float:
         length = w.end - w.start
@@ -183,7 +224,18 @@ def apply_pacing_polish(
     elif candidate.end_seconds - last_w.end > 0.40 or candidate.end_seconds > next_start:
         candidate.end_seconds = round(max(last_w.end, min(last_w.end + _TAIL, next_start)), 2)
 
-    candidate.duration_seconds = round(candidate.end_seconds - candidate.start_seconds, 2)
+    # Give back optional tail / pre-roll padding before cutting any spoken word.
+    if max_duration is not None and max_duration > 0:
+        cap = float(max_duration)
+        if candidate.end_seconds - candidate.start_seconds > cap and candidate.end_seconds > last_w.end:
+            excess = (candidate.end_seconds - candidate.start_seconds) - cap
+            candidate.end_seconds = round(max(last_w.end, candidate.end_seconds - excess), 2)
+        if candidate.end_seconds - candidate.start_seconds > cap and candidate.start_seconds < first_w.start:
+            excess = (candidate.end_seconds - candidate.start_seconds) - cap
+            candidate.start_seconds = round(min(first_w.start, candidate.start_seconds + excess), 2)
+        enforce_max_duration(candidate, cap, transcript)
+    else:
+        candidate.duration_seconds = round(candidate.end_seconds - candidate.start_seconds, 2)
     return candidate
 
 
@@ -573,6 +625,7 @@ class ClippingPipeline:
                 enable_broll=enable_broll,
                 broll_assets_dir=broll_assets_dir,
                 plan_only=plan_only,
+                max_duration=max_duration,
             )
 
         except Exception as e:
@@ -595,6 +648,7 @@ class ClippingPipeline:
         enable_broll: bool,
         broll_assets_dir: Optional[str],
         plan_only: bool = False,
+        max_duration: Optional[float] = None,
     ) -> ClipJob:
         job.candidate = candidate
 
@@ -607,7 +661,9 @@ class ClippingPipeline:
 
         # Stage 6b: Broadcast Hook Pacing Polish & Word Boundary Protection
         if getattr(render_profile, "enable_pacing_polish", False) and transcript and not enable_deadair_pruning:
-            candidate = apply_pacing_polish(candidate, transcript)
+            candidate = apply_pacing_polish(candidate, transcript, max_duration=max_duration)
+        elif max_duration is not None:
+            candidate = enforce_max_duration(candidate, max_duration, transcript=transcript)
 
         self.journal.record_stage_checkpoint(
             job, JobStage.REVIEWED, viability_checkpoint
@@ -948,6 +1004,7 @@ class ClippingPipeline:
                     enable_deadair_pruning=enable_deadair_pruning,
                     enable_broll=enable_broll,
                     broll_assets_dir=broll_assets_dir,
+                    max_duration=max_duration,
                 )
             except Exception as exc:
                 if job.status != JobStatus.FAILED:
@@ -1018,6 +1075,8 @@ __all__ = [
     "PipelineCoordinator",
     "RenderPipeline",
     "remap_transcript_for_keep_intervals",
+    "SHORTS_MAX_DURATION",
+    "enforce_max_duration",
     "apply_pacing_polish",
 ]
 

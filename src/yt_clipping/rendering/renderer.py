@@ -21,6 +21,7 @@ from ..utils.file_ops import atomic_replace, safe_remove
 from .encoder_config import get_encoder_args
 from .captions import SubtitleGenerator
 from .face_tracker import FaceFocusedFramer
+from .text_detector import detect_burned_in_subtitles_in_video
 from .cta_overlay import CTAOverlayEngine, CTAConfig
 from .outro_card import OutroCardEngine, OutroCardConfig
 from .fonts import fontsdir_option
@@ -355,50 +356,12 @@ class FFmpegRenderer(Renderer):
         temp_path = f"{final_path}.tmp.mp4"
         manifest_path = os.path.abspath(os.path.join(output_dir, f"{clip_name}.manifest.json"))
 
-        # Generate subtitles if requested and transcript is provided
-        sub_path = None
-        if profile.burn_subtitles and transcript:
-            sub_path = os.path.join(output_dir, f"{artifact_stem}.ass")
-            generator = self.subtitles
-            preset = getattr(profile, "subtitle_preset", None)
-            if preset and preset in SubtitleGenerator.STYLE_PRESETS:
-                generator = SubtitleGenerator(style_preset=preset)
-            generator.generate_ass(candidate, transcript, sub_path)
-
-        # Inject or generate animated CTA overlay if enabled
-        if getattr(profile, "enable_cta", False):
-            cta_cfg = CTAConfig(
-                text=getattr(profile, "cta_text", "Subscribe to this channel for more"),
-                timing=getattr(profile, "cta_timing", "end"),
-                style=getattr(profile, "cta_style", "modern_pill"),
-                duration=getattr(profile, "cta_duration", 3.5),
-                safe_zone_margin_bottom=getattr(profile, "cta_margin_bottom", 440),
-            )
-            if sub_path and os.path.exists(sub_path):
-                self.cta_engine.inject_into_ass_file(
-                    sub_path,
-                    candidate.duration_seconds,
-                    config=cta_cfg,
-                    width=profile.width,
-                    height=profile.height,
-                    layout_mode=profile.layout_mode,
-                )
-            else:
-                cta_ass_path = os.path.join(output_dir, f"{artifact_stem}_cta.ass")
-                self.cta_engine.generate_standalone_ass_file(
-                    cta_ass_path,
-                    candidate.duration_seconds,
-                    config=cta_cfg,
-                    width=profile.width,
-                    height=profile.height,
-                    layout_mode=profile.layout_mode,
-                )
-                sub_path = cta_ass_path
-
-        # Compute dynamic framing and auto-layout resolution
+        # Compute dynamic framing and auto-layout resolution BEFORE subtitles so
+        # burned-in subtitle detection is reused with zero extra decoding.
         effective_profile = profile
         crop_override = None
         fit_intervals: Optional[List[List[float]]] = None
+        framer_res: Optional[Dict[str, Any]] = None
         if profile.layout_mode == "auto":
             framer_res = self.face_framer.analyze_crop_window(
                 video_path=source_path,
@@ -419,6 +382,72 @@ class FFmpegRenderer(Renderer):
             )
             crop_override = framer_res.get("ffmpeg_crop_filter")
             fit_intervals = framer_res.get("fit_intervals")
+
+        # Skip burning our speech captions when the source video already has them.
+        subtitles_skipped_reason: Optional[str] = None
+        burned_sub_ratio = 0.0
+        burn_subtitles_effective = bool(effective_profile.burn_subtitles)
+        if burn_subtitles_effective and getattr(effective_profile, "skip_duplicate_subtitles", True):
+            has_burned_subs = False
+            if framer_res is not None and "has_burned_in_subtitles" in framer_res:
+                has_burned_subs = bool(framer_res.get("has_burned_in_subtitles", False))
+                burned_sub_ratio = float(framer_res.get("burned_in_subtitle_ratio", 0.0))
+            elif os.path.isfile(source_path):
+                has_burned_subs, burned_sub_ratio = detect_burned_in_subtitles_in_video(
+                    source_path,
+                    candidate.start_seconds,
+                    candidate.duration_seconds,
+                )
+            if has_burned_subs:
+                burn_subtitles_effective = False
+                subtitles_skipped_reason = "burned_in_subtitles_detected"
+                from dataclasses import replace
+                effective_profile = replace(effective_profile, burn_subtitles=False)
+                logger.info(
+                    "Skipping burned-in subtitles for '%s' (source already subtitled, ratio=%.2f).",
+                    candidate.candidate_id,
+                    burned_sub_ratio,
+                )
+
+        # Generate subtitles if requested and transcript is provided
+        sub_path = None
+        if burn_subtitles_effective and transcript:
+            sub_path = os.path.join(output_dir, f"{artifact_stem}.ass")
+            generator = self.subtitles
+            preset = getattr(effective_profile, "subtitle_preset", None)
+            if preset and preset in SubtitleGenerator.STYLE_PRESETS:
+                generator = SubtitleGenerator(style_preset=preset)
+            generator.generate_ass(candidate, transcript, sub_path)
+
+        # Inject or generate animated CTA overlay if enabled
+        if getattr(effective_profile, "enable_cta", False):
+            cta_cfg = CTAConfig(
+                text=getattr(effective_profile, "cta_text", "Subscribe to this channel for more"),
+                timing=getattr(effective_profile, "cta_timing", "end"),
+                style=getattr(effective_profile, "cta_style", "modern_pill"),
+                duration=getattr(effective_profile, "cta_duration", 3.5),
+                safe_zone_margin_bottom=getattr(effective_profile, "cta_margin_bottom", 440),
+            )
+            if sub_path and os.path.exists(sub_path):
+                self.cta_engine.inject_into_ass_file(
+                    sub_path,
+                    candidate.duration_seconds,
+                    config=cta_cfg,
+                    width=effective_profile.width,
+                    height=effective_profile.height,
+                    layout_mode=effective_profile.layout_mode,
+                )
+            else:
+                cta_ass_path = os.path.join(output_dir, f"{artifact_stem}_cta.ass")
+                self.cta_engine.generate_standalone_ass_file(
+                    cta_ass_path,
+                    candidate.duration_seconds,
+                    config=cta_cfg,
+                    width=effective_profile.width,
+                    height=effective_profile.height,
+                    layout_mode=effective_profile.layout_mode,
+                )
+                sub_path = cta_ass_path
 
         # One fixed gain towards the profile's loudness target, measured on this stretch.
         target_lufs = getattr(effective_profile, "loudness_target_lufs", None)
@@ -585,6 +614,9 @@ class FFmpegRenderer(Renderer):
             "file_path": rendered_clip.file_path,
             "file_hash": rendered_clip.file_hash,
             "subtitle_path": os.path.abspath(sub_path) if sub_path else None,
+            "subtitles_skipped_reason": subtitles_skipped_reason,
+            "burned_in_subtitle_ratio": round(burned_sub_ratio, 2),
+            "wide_text_ratio": float(framer_res.get("wide_text_ratio", 0.0)) if framer_res else 0.0,
             "score": candidate.score,
             "score_breakdown": candidate.breakdown.to_dict(),
             "loop_affinity_score": getattr(candidate, "loop_affinity_score", 0.0),
