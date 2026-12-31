@@ -8,6 +8,7 @@ Removes silent synthetic transcript fallback in production.
 from typing import Optional, Dict, Any, List, Tuple
 import json
 import os
+import re
 import sys
 import time
 import dataclasses
@@ -20,6 +21,8 @@ from ..utils.timeline import sanitize_transcript
 from ..utils.file_ops import atomic_replace, safe_remove
 
 logger = logging.getLogger(__name__)
+
+_YOUTUBE_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 
 _WHISPER_MODEL_CACHE: Dict[Tuple[str, str, str, str], Any] = {}
 _WHISPER_CACHE_LOCK = threading.Lock()
@@ -66,6 +69,21 @@ try:
 except Exception:
     pass
 
+
+
+def _probe_duration(media_path: str) -> Optional[float]:
+    """Length of a local media file in seconds, or None when it cannot be read."""
+    if not media_path or not os.path.exists(media_path):
+        return None
+    try:
+        import subprocess
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", media_path],
+            capture_output=True, text=True, timeout=30,
+        )
+        return float(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
+    except Exception:
+        return None
 
 class TranscriptionError(RuntimeError):
     """Raised when transcription fails across all cascade providers."""
@@ -225,129 +243,72 @@ class LocalTranscriber(Transcriber):
 
     def fetch_online_transcript(self, video_id: str) -> Optional[Transcript]:
         """
-        Fast-path: Extracts authentic time-aligned subtitles directly from YouTube
-        using yt-dlp json3 player responses without requiring full video download.
-        Returns a word-level synchronized Transcript in seconds.
+        Fast path without the media: a word-timed transcript from YouTube's own
+        caption tracks (see ``youtube_captions``). Cached like any other transcript.
         """
         cached = self.load_from_cache(video_id)
         if cached:
             return cached
         if video_id in self._mock_transcripts:
             return self._mock_transcripts[video_id]
+        transcript = self._fetch_youtube_captions(video_id, media_duration=None)
+        if transcript:
+            self.save_to_cache(transcript)
+        return transcript
 
-        import yt_dlp
+    def _fetch_youtube_captions(self, video_id: str, media_duration: Optional[float]) -> Optional[Transcript]:
+        """YouTube's human words with its speech-recognition word timings, or None.
+
+        Skipped when disabled (``YTC_YOUTUBE_CAPTIONS=0``), when ``video_id`` is not a
+        YouTube ID (local files, slices), or when the local media's length differs
+        from the video's: caption times would then point at the wrong moments.
+        """
+        if os.environ.get("YTC_YOUTUBE_CAPTIONS", "1").strip().lower() in ("0", "false", "no", "off"):
+            return None
+        if not _YOUTUBE_ID.fullmatch(video_id or ""):
+            return None
+
         import urllib.request
+        import yt_dlp
+        from .youtube_captions import build_transcript
 
-        ydl_opts = {
-            "skip_download": True,
-            "quiet": True,
-            "no_warnings": True,
-            "noplaylist": True,
-        }
-        url = f"https://www.youtube.com/watch?v={video_id}"
+        def _json3(entries: Any) -> Optional[Dict[str, Any]]:
+            entry = next((e for e in entries or [] if e.get("ext") == "json3" and e.get("url")), None)
+            if not entry:
+                return None
+            req = urllib.request.Request(entry["url"], headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+
         try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(url, download=False)
-                if not info:
-                    return None
-
-                subs = info.get("subtitles", {}) or {}
-                auto_subs = info.get("automatic_captions", {}) or {}
-
-                # Look for English or original language tracks
-                track_entries = None
-                for lang_key in ["en", "en-orig", "en-US", "en-GB"]:
-                    if lang_key in subs:
-                        track_entries = subs[lang_key]
-                        break
-                    if lang_key in auto_subs:
-                        track_entries = auto_subs[lang_key]
-                        break
-
-                if not track_entries and subs:
-                    track_entries = next(iter(subs.values()))
-                if not track_entries and auto_subs:
-                    track_entries = next(iter(auto_subs.values()))
-
-                if not track_entries:
-                    return None
-
-                json3_entry = next((e for e in track_entries if e.get("ext") == "json3"), None)
-                if not json3_entry or not json3_entry.get("url"):
-                    return None
-
-                req = urllib.request.Request(json3_entry["url"], headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=10) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-
-                events = data.get("events", [])
-                segments: List[TranscriptSegment] = []
-                seg_idx = 0
-
-                for ev in events:
-                    t_start_ms = ev.get("tStartMs")
-                    d_dur_ms = ev.get("dDurationMs", 0)
-                    segs = ev.get("segs", [])
-                    if t_start_ms is None or not segs:
-                        continue
-
-                    seg_text = "".join(s.get("utf8", "") for s in segs).strip()
-                    if not seg_text or seg_text == "\n":
-                        continue
-
-                    seg_start = round(t_start_ms / 1000.0, 3)
-                    seg_end = round((t_start_ms + d_dur_ms) / 1000.0, 3)
-
-                    words: List[WordTimestamp] = []
-                    for s in segs:
-                        w_text = s.get("utf8", "")
-                        clean_w = w_text.strip()
-                        if not clean_w:
-                            continue
-                        offset_ms = s.get("tOffsetMs", 0)
-                        w_start = round((t_start_ms + offset_ms) / 1000.0, 3)
-                        w_end = min(seg_end, round(w_start + 0.45, 3))
-                        words.append(
-                            WordTimestamp(
-                                word=clean_w,
-                                start=w_start,
-                                end=max(w_start + 0.1, w_end),
-                                confidence=0.95,
-                            )
-                        )
-
-                    if not words:
-                        words = [WordTimestamp(word=seg_text, start=seg_start, end=seg_end, confidence=0.95)]
-
-                    segments.append(
-                        TranscriptSegment(
-                            segment_id=seg_idx,
-                            start=seg_start,
-                            end=max(seg_start + 0.2, seg_end),
-                            text=seg_text,
-                            speaker_tag="SPEAKER_00",
-                            words=words,
-                        )
-                    )
-                    seg_idx += 1
-
-                if not segments:
-                    return None
-
-                total_duration = float(info.get("duration") or segments[-1].end)
-                full_text = " ".join(s.text for s in segments).strip()
-                transcript = Transcript(
-                    video_id=video_id,
-                    language=info.get("language", "en"),
-                    duration_seconds=total_duration,
-                    text=full_text,
-                    segments=segments,
-                    provider="youtube-captions",
+            opts = {"skip_download": True, "quiet": True, "no_warnings": True, "noplaylist": True}
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+            if not info:
+                return None
+            online_duration = float(info.get("duration") or 0.0)
+            if media_duration and online_duration and abs(media_duration - online_duration) > 2.0:
+                logger.info(
+                    "Skipping YouTube captions for %s: local media is %.1fs, the video is %.1fs.",
+                    video_id, media_duration, online_duration,
                 )
-                self.save_to_cache(transcript)
-                return transcript
+                return None
+
+            subs = info.get("subtitles") or {}
+            auto_subs = info.get("automatic_captions") or {}
+            human_key = next((k for k in ("en", "en-US", "en-GB") if k in subs), None) or next(
+                (k for k in subs if k.startswith("en")), None
+            )
+            # "en-orig" is the recognised speech; plain "en" may be a machine translation
+            # unless the video itself is in English.
+            auto_key = "en-orig" if "en-orig" in auto_subs else (
+                "en" if "en" in auto_subs and str(info.get("language") or "en").startswith("en") else None
+            )
+            human = _json3(subs.get(human_key)) if human_key else None
+            auto = _json3(auto_subs.get(auto_key)) if auto_key else None
+            return build_transcript(video_id, online_duration or (media_duration or 0.0), human, auto)
         except Exception as e:
-            logger.warning(f"fetch_online_transcript failed for {video_id}: {e}", exc_info=True)
+            logger.warning(f"YouTube captions unavailable for {video_id}: {e}")
             return None
 
     def _try_faster_whisper(
@@ -414,10 +375,10 @@ class LocalTranscriber(Transcriber):
 
     def transcribe(self, media_path: str, video_id: str) -> Transcript:
         """
-        Retrieves transcript from cache, mock registry, or hardware execution cascade:
-        1. Local GPU Faster-Whisper (CUDA)
-        2. Local CPU Faster-Whisper (Int8)
-        3. Configured sidecar/fixture
+        Retrieves a transcript, in this order:
+        1. Disk cache, mock registry, or a ``<media>.transcript.json`` sidecar
+        2. YouTube's own captions, when the media is the full YouTube video
+        3. Local GPU Faster-Whisper (CUDA), then CPU (int8)
         4. Terminal failure (or synthetic test fixture if explicitly enabled for testing).
         """
         # 1. Check cache
@@ -440,7 +401,15 @@ class LocalTranscriber(Transcriber):
                 self.save_to_cache(t)
                 return t
 
-        # 4. Hardware execution cascade
+        # 4. YouTube's own captions: accurate words without running Whisper
+        media_duration = _probe_duration(media_path)
+        if media_duration:
+            online = self._fetch_youtube_captions(video_id, media_duration=media_duration)
+            if online:
+                self.save_to_cache(online)
+                return online
+
+        # 5. Hardware execution cascade
         cascade_log = []
         if os.path.exists(media_path) and os.path.getsize(media_path) > 1024:
             # Check CUDA availability

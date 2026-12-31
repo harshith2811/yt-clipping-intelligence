@@ -10,6 +10,7 @@ import os
 import sys
 import re
 import hashlib
+import logging
 import json
 import subprocess
 from urllib.parse import urlparse, parse_qs
@@ -52,6 +53,33 @@ def is_valid_media_file(file_path: str) -> bool:
     except OSError:
         return False
 
+
+logger = logging.getLogger(__name__)
+
+# YouTube sometimes answers one player client's media URLs with HTTP 403 while
+# others still work. Try yt-dlp's default first, then other clients.
+_FALLBACK_PLAYER_CLIENTS = (None, ["tv", "web_safari"], ["mweb"], ["ios"])
+
+
+def _download_with_fallbacks(yt_dlp_module, url, ydl_opts):
+    """Runs a yt-dlp download, retrying with other YouTube player clients on failure.
+
+    Returns ``(info, downloaded_file)``. Re-raises the last DownloadError when
+    every client fails.
+    """
+    last_error = None
+    for clients in _FALLBACK_PLAYER_CLIENTS:
+        opts = dict(ydl_opts)
+        if clients:
+            opts["extractor_args"] = {"youtube": {"player_client": list(clients)}}
+        try:
+            with yt_dlp_module.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+                return info, ydl.prepare_filename(info)
+        except yt_dlp_module.utils.DownloadError as exc:
+            last_error = exc
+            logger.warning("yt-dlp failed with player client %s: %s", clients or "default", exc)
+    raise last_error
 
 class MediaProbeError(RuntimeError):
     """Raised when an asset cannot be probed or decoded by media inspection engines."""
@@ -169,34 +197,34 @@ class LocalAssetProvider(AssetProvider):
         }
 
         try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(url, download=True)
-                downloaded_file = ydl.prepare_filename(info)
-                # Adjust extension if converted to mp4
-                base_name = os.path.splitext(downloaded_file)[0]
-                expected_target = f"{base_name}.{target_format}"
-                if os.path.exists(expected_target) and is_valid_media_file(expected_target):
-                    final_path = expected_target
-                elif os.path.exists(downloaded_file) and is_valid_media_file(downloaded_file):
-                    final_path = downloaded_file
-                else:
-                    # Look for file matching video_id in storage_dir with a valid media extension
-                    matched_file = None
-                    for f in os.listdir(self.storage_dir):
-                        if f.startswith(video_id):
-                            cand_path = os.path.join(self.storage_dir, f)
-                            if is_valid_media_file(cand_path):
-                                matched_file = cand_path
-                                break
-                    if matched_file:
-                        final_path = matched_file
-                    else:
-                        raise AssetIngestionError(f"Downloaded media file for '{video_id}' could not be located on disk.")
-
+            _info, downloaded_file = _download_with_fallbacks(yt_dlp, url, ydl_opts)
         except yt_dlp.utils.DownloadError as de:
-            raise AssetIngestionError(f"yt-dlp download failed for video '{video_id}': {de}")
+            raise AssetIngestionError(
+                f"yt-dlp download failed for video '{video_id}' after trying every player client: {de}. "
+                "YouTube changes often; updating yt-dlp (pip install -U yt-dlp) usually fixes this."
+            )
         except Exception as e:
             raise AssetIngestionError(f"Unexpected error ingesting video '{video_id}': {e}")
+
+        # Adjust extension if converted to mp4
+        base_name = os.path.splitext(downloaded_file)[0]
+        expected_target = f"{base_name}.{target_format}"
+        if os.path.exists(expected_target) and is_valid_media_file(expected_target):
+            final_path = expected_target
+        elif os.path.exists(downloaded_file) and is_valid_media_file(downloaded_file):
+            final_path = downloaded_file
+        else:
+            # Look for file matching video_id in storage_dir with a valid media extension
+            matched_file = None
+            for f in os.listdir(self.storage_dir):
+                if f.startswith(video_id):
+                    cand_path = os.path.join(self.storage_dir, f)
+                    if is_valid_media_file(cand_path):
+                        matched_file = cand_path
+                        break
+            if not matched_file:
+                raise AssetIngestionError(f"Downloaded media file for '{video_id}' could not be located on disk.")
+            final_path = matched_file
 
         # 3. Post-download validation and manifest recording
         probe_info = self.probe_asset(final_path)

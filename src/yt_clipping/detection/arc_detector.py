@@ -42,6 +42,8 @@ from .sentence_classifier import (
     WEAK_ENDINGS,
     PROVOCATIVE_THEY_HOOKS,
     CONTRAST_BUT_HOOKS,
+    has_outcome,
+    has_stakes,
 )
 
 PAYOFF_CLIMAX_MARKERS = frozenset({
@@ -280,12 +282,13 @@ class ArcDetector:
             return []
 
         raw_candidates.sort(key=lambda c: c.score, reverse=True)
-        if len(raw_candidates) > 150:
-            raw_candidates = raw_candidates[:150]
 
         if deduplicate:
+            # De-duplicate the full list. Cutting to the top 150 first let the many
+            # overlapping windows around a few replay peaks fill every slot, so other
+            # moments of a long video (a 25-minute one yields ~1,000 windows) vanished.
             return suppress_overlapping_candidates(raw_candidates, iou_threshold=0.40, containment_threshold=0.65)
-        return raw_candidates
+        return raw_candidates[:150]
 
     def _evaluate_and_build_candidate(
         self,
@@ -442,6 +445,10 @@ class ArcDetector:
         if first_word in HOOK_IMPERATIVES:
             score += 1.5
 
+        # Stakes: what is on the line ("whoever survives wins 456 grand")
+        if has_stakes(lower):
+            score += 2.0
+
         # Direct address
         if first_word == "you" or "you " in lower[:20]:
             score += 1.0
@@ -501,6 +508,10 @@ class ArcDetector:
         # Emotional resolution
         if any(e in lower for e in PAYOFF_EMOTION_RESOLUTION):
             score += 2.0
+
+        # Outcome of a challenge or game ("you're eliminated", "you just won")
+        if has_outcome(lower):
+            score += 2.5
 
         # Sentence type boost
         if sent.sentence_type in (PAYOFF, REVELATION):

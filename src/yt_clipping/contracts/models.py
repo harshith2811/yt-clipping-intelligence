@@ -694,6 +694,9 @@ class RenderProfile:
     enable_flux: bool = False              # Strategic FLUX creative visual asset generation (purged/disabled)
     audio_fade_in_seconds: float = 0.02   # 20ms anti-pop audio transition
     audio_fade_out_seconds: float = 0.25  # 250ms outro audio transition
+    # Integrated loudness each clip is brought towards with one fixed gain (short-form
+    # feeds play around -14 LUFS). None leaves the source level untouched.
+    loudness_target_lufs: Optional[float] = -14.0
     video_fade_in_seconds: float = 0.15   # 150ms subtle hook fade-in
     video_fade_out_seconds: float = 0.25  # 250ms outro video transition
     split_top_x: Optional[int] = None     # Dynamic centroid offset for top speaker in split_screen

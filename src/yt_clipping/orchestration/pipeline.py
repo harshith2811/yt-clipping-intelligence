@@ -130,6 +130,14 @@ def remap_transcript_for_keep_intervals(
     )
 
 
+# A word cut by a clip boundary with less than this share of it inside the clip is
+# left out rather than pulled in whole: a clip should not open on the last word of
+# the previous sentence or close on the first word ("And") of the next.
+_MOSTLY_OUTSIDE = 0.4
+_PRE_ROLL = 0.10
+_TAIL = 0.25
+
+
 def apply_pacing_polish(
     candidate: HighlightCandidate,
     transcript: Transcript,
@@ -140,30 +148,42 @@ def apply_pacing_polish(
     2. Protects speech onset against mid-word truncation if cut boundary starts inside a word.
     3. Protects outro boundary against mid-word truncation.
     4. Trims excessive trailing dead air (> 0.40s) down to ~0.25s for clean fade transitions.
+
+    A boundary word mostly outside the clip is dropped instead of completed, and the
+    pre-roll and tail never reach into the neighbouring words.
     """
-    cand_words: List[WordTimestamp] = []
-    for s in transcript.segments:
-        for w in s.words:
-            if w.end > candidate.start_seconds and w.start < candidate.end_seconds:
-                cand_words.append(w)
+    all_words: List[WordTimestamp] = [w for s in transcript.segments for w in s.words]
+    inside = [i for i, w in enumerate(all_words)
+              if w.end > candidate.start_seconds and w.start < candidate.end_seconds]
+    if not inside:
+        return candidate
 
-    if cand_words:
-        first_w = cand_words[0]
-        if first_w.start < candidate.start_seconds:
-            candidate.start_seconds = max(0.0, round(first_w.start - 0.10, 2))
-        else:
-            leading_pause = first_w.start - candidate.start_seconds
-            if leading_pause > 0.15:
-                candidate.start_seconds = max(0.0, round(first_w.start - 0.10, 2))
+    def share_inside(w: WordTimestamp) -> float:
+        length = w.end - w.start
+        if length <= 0:
+            return 1.0
+        return (min(w.end, candidate.end_seconds) - max(w.start, candidate.start_seconds)) / length
 
-        last_w = cand_words[-1]
-        if last_w.start < candidate.end_seconds < last_w.end:
-            candidate.end_seconds = round(last_w.end, 2)
-        elif candidate.end_seconds - last_w.end > 0.40:
-            candidate.end_seconds = round(last_w.end + 0.25, 2)
+    first, last = inside[0], inside[-1]
+    if first < last and all_words[first].start < candidate.start_seconds and share_inside(all_words[first]) < _MOSTLY_OUTSIDE:
+        first += 1
+    if last > first and candidate.end_seconds < all_words[last].end and share_inside(all_words[last]) < _MOSTLY_OUTSIDE:
+        last -= 1
 
-        candidate.duration_seconds = round(candidate.end_seconds - candidate.start_seconds, 2)
+    first_w, last_w = all_words[first], all_words[last]
+    prev_end = max((w.end for w in all_words[:first] if w.end <= first_w.start), default=0.0)
+    next_start = min((w.start for w in all_words[last + 1:] if w.start >= last_w.end), default=float("inf"))
 
+    if first_w.start < candidate.start_seconds or first_w.start - candidate.start_seconds > 0.15 \
+            or candidate.start_seconds < prev_end:
+        candidate.start_seconds = round(max(0.0, prev_end, first_w.start - _PRE_ROLL), 2)
+
+    if candidate.end_seconds < last_w.end:
+        candidate.end_seconds = round(last_w.end, 2)
+    elif candidate.end_seconds - last_w.end > 0.40 or candidate.end_seconds > next_start:
+        candidate.end_seconds = round(max(last_w.end, min(last_w.end + _TAIL, next_start)), 2)
+
+    candidate.duration_seconds = round(candidate.end_seconds - candidate.start_seconds, 2)
     return candidate
 
 

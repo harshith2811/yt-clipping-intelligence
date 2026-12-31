@@ -7,7 +7,7 @@ Turns long YouTube videos into vertical 9:16 Shorts. It finds the moments worth 
 
 ## What it does
 
-- **Finds the moments.** Word-level transcripts (faster-whisper), YouTube "Most Replayed" heatmaps, hook and story-arc detection, and Gemini scoring rank candidate clips. Each candidate comes with a score card explaining why.
+- **Finds the moments.** Word-level transcripts (YouTube's own captions, merged with its speech-recognition word timings; faster-whisper when a video has none), YouTube "Most Replayed" heatmaps, hook and story-arc detection, and Gemini scoring rank candidate clips. Each candidate comes with a score card explaining why.
 - **Frames every shot.** YuNet face tracking with a smoothed camera path keeps the active speaker centred. Each shot gets its own layout: shots without a face (screenshots, charts, b-roll) switch to the full frame over a blurred backdrop. Other layouts are split screen for two-person podcasts, crop centre and blur background.
 - **Captions that look like Shorts.** Word-by-word animated ASS captions in 9 styles (Hormozi, Beast bounce, neon, karaoke and more), rendered by libass with 21 bundled open-licence fonts and safe-zone margins.
 - **Polish.** Optional dead-air pruning, b-roll overlays, call-to-action lower thirds, outro cards, loudness levelling and NVENC GPU encoding.
@@ -58,7 +58,7 @@ Clips land in `data/projects/<title>_<video_id>/clips/` with a poster and a JSON
 ```mermaid
 flowchart LR
     A[YouTube URL or file] --> B[Ingest<br/>yt-dlp, probe]
-    B --> C[Transcribe<br/>faster-whisper, word timing]
+    B --> C[Transcribe<br/>YouTube captions or faster-whisper]
     C --> D[Find candidates<br/>hooks, arcs, heatmap peaks]
     D --> E[Score<br/>signals + Gemini]
     E --> F[Frame<br/>face tracking, per-shot layout]

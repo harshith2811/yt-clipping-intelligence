@@ -9,7 +9,9 @@ Includes rigorous escaping to prevent ASS syntax injection or parsing errors.
 from typing import List, Optional, Dict, Any
 import os
 import re
+from dataclasses import replace
 from ..contracts.models import Transcript, HighlightCandidate, WordTimestamp
+from ..transcription.youtube_captions import clean_caption_text
 
 
 def escape_ass_text(text: str) -> str:
@@ -127,7 +129,10 @@ class SubtitleGenerator:
         },
         "hormozi": {
             "font_name": "Anton",
-            "font_size": 72,
+            # Anton is condensed: at 72 a 2-word chunk covered ~15% of a 1080-wide
+            # frame, too small on a phone. At 150 a short chunk reads at ~30% of the
+            # width and a long one ("CONGRATULATIONS ON") still fits on one line.
+            "font_size": 150,
             "primary_color": "&H00FFFFFF",     # Crisp White text
             "secondary_color": "&H0000FFFF",   # Neon Yellow active highlight
             "outline_color": "&H00000000",     # Deep Black outline
@@ -145,7 +150,7 @@ class SubtitleGenerator:
         },
         "beast_bounce": {
             "font_name": "Anton",
-            "font_size": 74,
+            "font_size": 150,                  # see hormozi: sized for a phone screen
             "primary_color": "&H00FFFFFF",     # Crisp White text
             "secondary_color": "&H0033FF00",   # Electric Lime Green active
             "outline_color": "&H00000000",     # Deep Black outline
@@ -373,17 +378,32 @@ class SubtitleGenerator:
             if seg.end <= c_start or seg.start >= c_end:
                 continue
 
-            words_in_seg = [
-                w for w in seg.words
-                if (w.end - c_start) > 0.01 and (c_end - w.start) > 0.01
-            ]
+            # Caption-track transcripts can carry ">>" speaker marks and "[Music]"
+            # cues, which are not speech and must not be burned in.
+            words_in_seg = []
+            only_markup = False
+            for w in seg.words:
+                if (w.end - c_start) <= 0.01 or (c_end - w.start) <= 0.01:
+                    continue
+                spoken = clean_caption_text(w.word)
+                if spoken:
+                    words_in_seg.append(w if spoken == w.word.strip() else replace(w, word=spoken))
+                else:
+                    only_markup = True
+            if not words_in_seg and (only_markup or seg.words):
+                # Timed words exist but none is spoken inside the clip (the segment
+                # only grazes a boundary): showing its whole text would flash a line
+                # the viewer never hears.
+                continue
             if not words_in_seg:
                 # Segment fallback: phrase-level line
                 rel_start = max(seg.start - c_start, 0.0)
                 rel_end = max(min(seg.end - c_start, candidate.duration_seconds), rel_start + 0.1)
                 t_start = self._format_timestamp_ass(rel_start)
                 t_end = self._format_timestamp_ass(rel_end)
-                safe_text = escape_ass_text(seg.text)
+                safe_text = escape_ass_text(clean_caption_text(seg.text))
+                if not safe_text:
+                    continue
                 if self.uppercase:
                     safe_text = safe_text.upper()
                 events.append(f"Dialogue: 0,{t_start},{t_end},Default,,0,0,0,,{safe_text}")

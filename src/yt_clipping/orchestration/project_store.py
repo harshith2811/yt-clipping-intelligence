@@ -468,20 +468,37 @@ class ProjectStore:
                             continue
                         except Exception:
                             pass
-                    # Synthesize basic sidecar for legacy unattached clip
+                    # Synthesize a sidecar for a clip rendered outside a project, from the
+                    # render manifest written next to it when there is one.
                     size = os.path.getsize(mp4_file)
+                    manifest: Dict[str, Any] = {}
+                    try:
+                        with open(f"{mp4_file}.manifest.json", "r", encoding="utf-8") as f:
+                            loaded = json.load(f)
+                        if isinstance(loaded, dict):
+                            manifest = loaded
+                    except (OSError, ValueError):
+                        pass
+
+                    def _num(key: str, default: float) -> float:
+                        try:
+                            return float(manifest.get(key, default))
+                        except (TypeError, ValueError):
+                            return default
+
                     seen_clips[cid] = ClipSidecarRecord(
                         clip_id=cid,
                         project_id="legacy",
-                        video_id="unknown",
+                        video_id=str(manifest.get("video_id") or "unknown"),
                         file_path=mp4_file,
                         relative_url=f"/clips/{fname}",
-                        start_seconds=0.0,
-                        end_seconds=0.0,
-                        duration_seconds=0.0,
-                        score=75.0,
+                        start_seconds=_num("start_seconds", 0.0),
+                        end_seconds=_num("end_seconds", 0.0),
+                        duration_seconds=_num("duration_seconds", 0.0),
+                        score=_num("score", 75.0),
                         file_size_bytes=size,
-                        render_timestamp=datetime.fromtimestamp(os.path.getmtime(mp4_file), timezone.utc).isoformat(),
+                        render_timestamp=str(manifest.get("rendered_at") or "")
+                        or datetime.fromtimestamp(os.path.getmtime(mp4_file), timezone.utc).isoformat(),
                         status="COMPLETED",
                     )
 

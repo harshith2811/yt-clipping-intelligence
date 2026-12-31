@@ -92,7 +92,11 @@ def cmd_preview(args: argparse.Namespace) -> None:
     pipeline = bp_factory(min_duration=min_dur, max_duration=max_dur)
     print(f"[*] Extracting candidate highlights for video: {args.video_id} (No video render, bounds=[{min_dur:.0f}s - {max_dur:.0f}s])")
     try:
-        candidates = pipeline.get_candidates(args.video_id, min_duration=min_dur, max_duration=max_dur)
+        # get_candidates returns timeline order; the best moments come first here.
+        candidates = sorted(
+            pipeline.get_candidates(args.video_id, min_duration=min_dur, max_duration=max_dur),
+            key=lambda c: (-c.score, c.start_seconds),
+        )
         print(f"\n[OK] Found {len(candidates)} candidate moments (sorted by score):")
         for i, c in enumerate(candidates, 1):
             bd = c.breakdown

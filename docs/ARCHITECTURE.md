@@ -96,7 +96,8 @@ The processing lifecycle follows a deterministic, 10-stage sequential pipeline w
    - Rejects unverified content and immediately quarantines creators with `STRICT_COPYRIGHT` policies.
 
 3. **Multi-Engine Speech Processing:**
-   - Transcribes full-length audio via `LocalTranscriber` utilizing `Faster-Whisper` running int8 quantization locally.
+   - Uses YouTube's own caption tracks first (`transcription/youtube_captions.py`): the uploaded track's words, each timed by the speech-recognition track. Skipped when the local media's length differs from the video's, and switched off with `YTC_YOUTUBE_CAPTIONS=0`.
+   - Otherwise transcribes full-length audio via `LocalTranscriber` utilizing `Faster-Whisper` running int8 quantization locally.
    - Refines word boundaries with `AlignmentEngine` (`transcription/alignment.py`), employing `WhisperX` phoneme-level forced alignment when CUDA dependencies exist, or falling back seamlessly to monotonic word boundary clamping (`FasterWhisperAlignmentAdapter`).
    - Performs speaker diarization with `SpeakerDiarizer` (`podcast/diarization.py`), employing `PyannoteDiarizerAdapter` when available, or instantly degrading to `AcousticEnergyDiarizer` (pure NumPy/SciPy audio energy and spectral clustering requiring 0MB VRAM).
 

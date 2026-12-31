@@ -65,6 +65,7 @@ cd frontend; pnpm exec tsc --noEmit; pnpm lint; pnpm build
 
 - `tests/conftest.py` points `DATA_DIR` and the other data paths at a temp folder, and runs every test from its own empty working folder, so library defaults such as `data/jobs.db` land in temp too. Find repo files from `__file__`, never from the working folder. Never write to the real `data/` from a test, and in server code never build paths from the process's starting folder: use the configured directories (`web/state.py`, `config.py`).
 - If `YOUTUBE_API_KEY` is set in your environment, some tests that look offline call the live API.
+- Transcription tries YouTube's caption tracks before Whisper, which needs the network. `tests/conftest.py` sets `YTC_YOUTUBE_CAPTIONS=0` so tests stay offline; a test of that path must turn it back on and fake the downloads (see `tests/test_youtube_captions.py`).
 - `tests/test_docs_and_layout.py` checks that relative imports resolve (including lazy ones inside functions), that doc links work, and that `docs/CLI_REFERENCE.md` matches the parser.
 - For a real render, `yt-clip clip` on a short public video is the quickest end-to-end check. Use `ffprobe` on the output, or `src/yt_clipping/qa/verifier.py`.
 

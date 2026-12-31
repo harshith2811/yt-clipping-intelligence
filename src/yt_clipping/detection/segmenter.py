@@ -377,7 +377,10 @@ class ContextAwareSegmenter(HighlightDetector):
                     min_duration=min_dur,
                     max_duration=max_dur,
                     heatmap=heatmap,
-                    deduplicate=False,
+                    # De-duplicate here when the final list is de-duplicated anyway: the
+                    # raw path keeps only the top 150 arcs, and on a long video those are
+                    # all overlapping windows around one replay peak.
+                    deduplicate=deduplicate,
                 )
                 if arc_candidates:
                     raw_candidates.extend(arc_candidates)
