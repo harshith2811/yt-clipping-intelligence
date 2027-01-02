@@ -703,6 +703,7 @@ class RenderProfile:
     split_bot_x: Optional[int] = None     # Dynamic centroid offset for bottom speaker in split_screen
     fast_blur: bool = True                # Blur a 1/8-size copy: looks the same, ~2.8x faster blur_background renders
     adaptive_layout: bool = True          # active_speaker: show the full frame on shots with no trackable subject
+    skip_duplicate_subtitles: bool = True  # skip burning captions when source already has burned-in subtitles
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -733,6 +734,7 @@ class RenderProfile:
         data_copy.setdefault("split_bot_x", None)
         data_copy.setdefault("fast_blur", True)
         data_copy.setdefault("adaptive_layout", True)
+        data_copy.setdefault("skip_duplicate_subtitles", True)
         return cls(**data_copy)
 
 

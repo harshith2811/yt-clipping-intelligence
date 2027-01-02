@@ -347,3 +347,73 @@ def test_a_clip_does_not_end_on_the_first_word_of_the_next_sentence():
              ("just", 4.32, 4.64)]
     res = _polish(words, 3.14, 4.1)
     assert res.end_seconds == 4.0
+
+
+def test_shorts_max_duration_trims_padding_before_cutting_words():
+    from yt_clipping.orchestration.pipeline import SHORTS_MAX_DURATION, apply_pacing_polish
+
+    words = [
+        WordTimestamp(word="Start", start=10.0, end=10.5),
+        WordTimestamp(word="finish.", start=69.4, end=69.95),
+    ]
+    seg = TranscriptSegment(segment_id=1, start=10.0, end=69.95, text="Start finish.", words=words)
+    transcript = Transcript(video_id="v", language="en", duration_seconds=90.0, text=seg.text, segments=[seg])
+    cand = HighlightCandidate(
+        candidate_id="c-cap",
+        video_id="v",
+        start_seconds=9.8,
+        end_seconds=70.5,
+        duration_seconds=60.7,
+        score=85.0,
+        breakdown=ScoreBreakdown(),
+        hook_title="Cap test",
+    )
+    res = apply_pacing_polish(cand, transcript, max_duration=SHORTS_MAX_DURATION)
+    assert res.duration_seconds <= SHORTS_MAX_DURATION
+    assert res.end_seconds - res.start_seconds <= SHORTS_MAX_DURATION
+    assert res.start_seconds == 10.0 or res.end_seconds >= 69.95
+
+
+def test_enforce_max_duration_caps_hand_picked_63s_clip():
+    from yt_clipping.orchestration.pipeline import SHORTS_MAX_DURATION, enforce_max_duration
+
+    words = [
+        WordTimestamp(word=f"w{i}", start=10.0 + i * 1.0, end=10.0 + i * 1.0 + 0.9)
+        for i in range(64)
+    ]
+    seg = TranscriptSegment(segment_id=1, start=10.0, end=73.9, text=" ".join(w.word for w in words), words=words)
+    transcript = Transcript(video_id="v", language="en", duration_seconds=120.0, text=seg.text, segments=[seg])
+    cand = HighlightCandidate(
+        candidate_id="c-63",
+        video_id="v",
+        start_seconds=10.0,
+        end_seconds=73.0,
+        duration_seconds=63.0,
+        score=90.0,
+        breakdown=ScoreBreakdown(),
+        hook_title="Over limit",
+    )
+    res = enforce_max_duration(cand, SHORTS_MAX_DURATION, transcript=transcript)
+    assert res.duration_seconds <= SHORTS_MAX_DURATION
+    assert res.end_seconds - res.start_seconds <= SHORTS_MAX_DURATION
+    # Ends cleanly on the last complete word inside 70.0s (w59 ends at 69.9).
+    assert res.end_seconds == 69.9
+
+
+def test_enforce_max_duration_hard_clamps_without_transcript():
+    from yt_clipping.orchestration.pipeline import enforce_max_duration
+
+    cand = HighlightCandidate(
+        candidate_id="c-notx",
+        video_id="v",
+        start_seconds=5.0,
+        end_seconds=68.4,
+        duration_seconds=63.4,
+        score=80.0,
+        breakdown=ScoreBreakdown(),
+        hook_title="No tx",
+    )
+    res = enforce_max_duration(cand, 60.0)
+    assert res.end_seconds == 65.0
+    assert res.duration_seconds == 60.0
+
