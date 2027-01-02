@@ -89,4 +89,4 @@ A YouTube secret may be a bare access token (valid for one hour), or JSON with `
 
 ## 6. Keepalive
 
-Supabase Free pauses after 7 idle days. Set the repository secret `CLOUD_API_URL`; `.github/workflows/supabase_keepalive.yml` then calls `/api/v1/health/ready` every 4 days and fails visibly if it cannot.
+Supabase Free pauses after 7 idle days. The scheduled keepalive workflow was removed because this repo is run locally without a live cloud deployment; if you deploy to Render + Supabase, add a scheduled ping to `/api/v1/health/ready` (for example, every 4 days with `CLOUD_API_URL` stored in GitHub Actions secrets).
